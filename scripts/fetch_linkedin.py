@@ -12,7 +12,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 import re
 
 import job_pipeline as pipeline
@@ -74,6 +74,43 @@ def job_url(value):
     return f'https://linkedin.com/jobs/view/{match[1]}' if match else None
 
 
+def detail_job_ids(item):
+    """Extract all LinkedIn job IDs present across outer item.url and raw.url.
+
+    Checks both http and https URLs and extracts both /jobs/view/<id> path IDs
+    and ?currentJobId=<id> query IDs on every URL so any conflicting ID is caught.
+    """
+    if not isinstance(item, dict):
+        return set()
+    raw = item.get('raw') if isinstance(item.get('raw'), dict) else {}
+    ids = set()
+    for candidate in (item.get('url'), raw.get('url')):
+        if not isinstance(candidate, str):
+            continue
+        try:
+            parts = urlsplit(candidate.strip())
+            host = (parts.hostname or '').lower()
+        except ValueError:
+            continue
+        if parts.scheme.lower() not in {'http', 'https'}:
+            continue
+        if not (host == 'linkedin.com' or host.endswith('.linkedin.com')):
+            continue
+        path_match = re.fullmatch(r'/jobs/view/(?:[^/]+-)?([0-9]+)/?', parts.path)
+        if path_match:
+            ids.add(path_match[1])
+        for cid in parse_qs(parts.query).get('currentJobId', []):
+            if re.fullmatch(r'[0-9]+', cid.strip()):
+                ids.add(cid.strip())
+    return ids
+
+
+def detail_job_id(item):
+    """Return the single agreed LinkedIn job ID for a detail item, or None if absent/conflicting."""
+    ids = detail_job_ids(item)
+    return next(iter(ids)) if len(ids) == 1 else None
+
+
 def lead_from_item(item, country, family):
     raw = item.get('raw') if isinstance(item.get('raw'), dict) else {}
     url = job_url(item.get('url') or raw.get('url'))
@@ -87,7 +124,7 @@ def lead_from_item(item, country, family):
         'query_families': [family], 'listed_text': listed,
         'posted_at': listed if isinstance(listed, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', listed) else None,
         'salary_text': raw.get('salary'), 'description': '', 'detail_status': 'pending',
-        'evidence_verified': False,
+        'description_complete': False, 'evidence_verified': False,
     }
 
 
@@ -182,15 +219,27 @@ def collect(config, output, budget, *, executable=None):
             report['attempts'].append(attempt)
             try:
                 items = call_reach(executable, ['read', lead['url']], deadline)
-                raw = items[0].get('raw') if items else None
+                item0 = items[0] if items else None
+                raw = item0.get('raw') if isinstance(item0, dict) else None
                 raw = raw if isinstance(raw, dict) else {}
-                description = raw.get('description') or (items[0].get('text') if items else '')
-                lead['description'] = description or ''
-                lead['detail_status'] = 'fetched' if description else 'incomplete'
-                # Keep the original search URL even when detail returns /jobs/search/.
-                for key in ('company', 'location', 'workplace_type', 'job_type', 'apply_url', 'company_url'):
-                    if raw.get(key):
-                        lead[key] = raw[key]
+                found_ids = detail_job_ids(item0)
+                id_matches = found_ids == {lead['linkedin_id']}
+                id_conflicts = bool(found_ids) and not id_matches
+                if id_conflicts:
+                    lead['detail_status'] = 'incomplete'
+                    lead['description_complete'] = False
+                else:
+                    raw_description = raw.get('description')
+                    has_raw_description = isinstance(raw_description, str) and bool(raw_description.strip())
+                    description = raw_description or (item0.get('text') if isinstance(item0, dict) else '')
+                    lead['description'] = description or ''
+                    lead['detail_status'] = 'fetched' if description else 'incomplete'
+                    lead['description_complete'] = bool(has_raw_description and id_matches)
+                    # Keep the original search URL even when detail returns /jobs/search/.
+                    if id_matches:
+                        for key in ('company', 'location', 'workplace_type', 'job_type', 'apply_url', 'company_url'):
+                            if raw.get(key):
+                                lead[key] = raw[key]
                 attempt['status'] = lead['detail_status']
             except ReachFailure as exc:
                 lead['detail_status'] = 'unavailable' if exc.code == 'NOT_FOUND' else 'error'
