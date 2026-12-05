@@ -1,9 +1,37 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
 name = "job-crawler"
 version = "0.1.0"
-description = "Early-career job discovery and digest pipeline"
+description = "PashasJobAgent — standalone early-career job discovery and digest CLI"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "httpx>=0.27,<1.0",
+    "openai>=1.0,<3.0",
+    "pydantic>=2.0,<3.0",
+    "pypdf>=4.0,<7.0",
+    "python-dotenv>=1.0,<2.0",
+    "pyyaml>=6.0,<7.0",
+    "questionary>=2.0,<3.0",
+    "rich>=13.0,<15.0",
+    "typer>=0.12,<1.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0,<10.0",
+]
+
+[project.scripts]
+job-crawler = "job_crawler.cli.app:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/job_crawler"]
 
 [tool.uv]
-package = false
+package = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

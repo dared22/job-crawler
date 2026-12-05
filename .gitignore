@@ -13,3 +13,8 @@ tests/__pycache__/
 state/linkedin_candidates.json
 state/linkedin_candidates.json.tmp
 state/linkedin_candidates.lock
+.env
+.pytest_cache/
+dist/
+build/
+*.egg-info/
