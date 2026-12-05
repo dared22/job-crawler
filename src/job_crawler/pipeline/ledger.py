@@ -229,7 +229,7 @@ def update_ledger(
         if score is None and status in SUPPRESSED_STATUSES:
             score = previous.get("score")
 
-        jobs[fingerprint] = {
+        entry = {
             "url": fingerprint,
             "alternate_urls": list(job.get("alternate_urls", ())),
             "title": clean_text(job.get("title")),
@@ -244,6 +244,13 @@ def update_ledger(
             "last_seen": timestamp,
             "reported_at": reported_at,
         }
+        if status == "pending_delivery" and previous.get("status") == "pending_delivery":
+            source_hash = previous.get("source_content_hash") or job.get("source_content_hash")
+        else:
+            source_hash = job.get("source_content_hash") or previous.get("source_content_hash")
+        if source_hash:
+            entry["source_content_hash"] = source_hash
+        jobs[fingerprint] = entry
 
 
 def promote_pending_delivery(

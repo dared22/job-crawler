@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections.abc import Mapping, Sequence
@@ -130,22 +129,20 @@ def canonicalize_url(raw_url: str) -> str:
     return urlunsplit(("https", netloc, path, urlencode(query_pairs), ""))
 
 
-def _pipeline_clean(value: object) -> str:
-    return re.sub(r"\s+", " ", str(value or "")).strip().replace("*", "")
-
-
 def compute_lead_content_hash(lead: RawLead) -> str:
-    """Compute the deterministic content hash matching the v2 ledger schema."""
-    stable = {
-        "title": _pipeline_clean(lead.title),
-        "company": _pipeline_clean(lead.company),
-        "location": _pipeline_clean(lead.location),
-        "description": _pipeline_clean(lead.description),
-        "deadline": _pipeline_clean(lead.deadline),
-        "requirements": "",
-    }
-    payload = json.dumps(stable, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()[:20]
+    """Compute the deterministic content hash matching the v2 pipeline ledger schema."""
+    from job_crawler.pipeline.normalize import content_hash as pipeline_content_hash
+
+    return pipeline_content_hash(
+        {
+            "title": lead.title,
+            "company": lead.company,
+            "location": lead.location,
+            "description": lead.description,
+            "deadline": lead.deadline,
+            "requirements": "",
+        }
+    )
 
 
 def _status_priority(status: str) -> int:

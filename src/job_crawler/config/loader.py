@@ -245,7 +245,7 @@ def _atomic_write_yaml(path: Path, data: dict[str, Any]) -> Path:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_path, target_path)
-    except Exception:
+    except BaseException:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
         raise

@@ -443,6 +443,10 @@ def evidence_to_candidate(
         else None
     )
 
+    source_hash = compute_lead_content_hash(
+        lead.model_copy(update={"description": cleaned_text or lead.description})
+    )
+
     return VerifiedCandidate(
         title=lead.title,
         company=lead.company,
@@ -470,6 +474,7 @@ def evidence_to_candidate(
         compensation_source_url=compensation_source_url,
         evidence_verified=verified,
         rejection_reason=rejection_reason,
+        source_content_hash=source_hash,
     )
 
 

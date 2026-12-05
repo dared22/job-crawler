@@ -50,7 +50,7 @@ from job_crawler.models.source import SourcesConfig
 ScheduleFormat = Literal["cron", "launchd"]
 
 _CRON_FIELD_RE = re.compile(r"^[0-9*,/-]+$")
-_URL_USERINFO_RE = re.compile(r"(https?://)([^/\s@]+)@")
+_URL_USERINFO_RE = re.compile(r"(https?://)([^/\s@]+)@", re.IGNORECASE)
 _HOSTNAME_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 _LAUNCHD_LABEL = "com.pashasjobagent.job-crawler"
 _MAX_LAUNCHD_CALENDAR_ENTRIES = 60
@@ -114,6 +114,7 @@ class RunResult:
     delivery_result: DeliveryResult | None = None
     dry_run: bool = False
     delivered_via: DeliveryChannelType | None = None
+    rendered_terminal: bool = False
 
 
 @dataclass(frozen=True)
@@ -308,7 +309,7 @@ def _sanitize_delivery_result(result: DeliveryResult, secrets: SecretsConfig) ->
 
 
 def _sanitize_artifact(artifact: DigestArtifact, secrets: SecretsConfig) -> DigestArtifact:
-    """Redact configured credentials from source warnings, coverage warnings, and digest text."""
+    """Redact configured credentials from source warnings, coverage warnings, jobs, and digest text."""
     safe_sources = tuple(
         attempt.model_copy(update={"warning": _redact_secrets(attempt.warning, secrets)})
         if attempt.warning is not None
@@ -318,11 +319,63 @@ def _sanitize_artifact(artifact: DigestArtifact, secrets: SecretsConfig) -> Dige
     safe_warnings = tuple(
         _redact_secrets(warning, secrets) for warning in artifact.coverage_warnings
     )
+    safe_jobs = tuple(
+        job.model_copy(
+            update={
+                "title": _redact_secrets(job.title, secrets),
+                "company": _redact_secrets(job.company, secrets),
+                "location": _redact_secrets(job.location, secrets),
+                "url": _redact_secrets(job.url, secrets),
+                "alternate_urls": tuple(_redact_secrets(u, secrets) for u in job.alternate_urls),
+                "lane": _redact_secrets(job.lane, secrets),
+                "seniority": _redact_secrets(job.seniority, secrets),
+                "signals": tuple(_redact_secrets(s, secrets) for s in job.signals),
+                "why": _redact_secrets(job.why, secrets) if job.why is not None else None,
+                "posted_at": (
+                    _redact_secrets(job.posted_at, secrets)
+                    if job.posted_at is not None
+                    else None
+                ),
+                "deadline": (
+                    _redact_secrets(job.deadline, secrets)
+                    if job.deadline is not None
+                    else None
+                ),
+                "work_authorization": (
+                    _redact_secrets(job.work_authorization, secrets)
+                    if job.work_authorization is not None
+                    else None
+                ),
+                "language_requirement": (
+                    _redact_secrets(job.language_requirement, secrets)
+                    if job.language_requirement is not None
+                    else None
+                ),
+                "compensation": (
+                    _redact_secrets(job.compensation, secrets)
+                    if job.compensation is not None
+                    else None
+                ),
+                "compensation_source_url": (
+                    _redact_secrets(job.compensation_source_url, secrets)
+                    if job.compensation_source_url is not None
+                    else None
+                ),
+                "source": (
+                    _redact_secrets(job.source, secrets)
+                    if job.source is not None
+                    else None
+                ),
+            }
+        )
+        for job in artifact.selected_jobs
+    )
     safe_message = _redact_secrets(artifact.message, secrets)
     return artifact.model_copy(
         update={
             "sources": safe_sources,
             "coverage_warnings": safe_warnings,
+            "selected_jobs": safe_jobs,
             "message": safe_message,
         }
     )
@@ -1743,7 +1796,7 @@ def create_app(
             plain=cli_ctx.plain,
         )
 
-        if terminal or result.delivered_via == "terminal":
+        if (terminal or result.delivered_via == "terminal") and not result.rendered_terminal:
             render_job_cards(
                 cli_ctx.console,
                 safe_artifact.selected_jobs,
@@ -2006,6 +2059,14 @@ def create_app(
     return cli
 
 
+def _install_default_services() -> None:
+    """Wire default concrete Stage 2 services into the CLI on module load."""
+    from job_crawler.cli.services import build_default_services
+
+    configure_services(build_default_services())
+
+
+_install_default_services()
 app = create_app()
 
 

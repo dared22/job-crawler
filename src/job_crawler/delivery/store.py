@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from job_crawler.delivery.base import (
     DeliveryChannel,
     build_delivery_result,
@@ -27,6 +29,7 @@ from job_crawler.models.delivery import (
     DeliveryRecord,
     DeliveryResult,
 )
+from job_crawler.models.job import LedgerRecord
 
 DELIVERY_STORE_VERSION = 1
 
@@ -223,6 +226,18 @@ def promote_delivered_urls(
 
         timestamp = _format_timestamp(now)
         jobs = data["jobs"]
+        for key, entry in jobs.items():
+            if not isinstance(entry, dict):
+                raise DeliveryStoreError(
+                    f"ledger at {path} has non-object record for {key!r}"
+                )
+            try:
+                LedgerRecord.model_validate(entry)
+            except ValidationError as exc:
+                raise DeliveryStoreError(
+                    f"ledger at {path} has invalid record for {key!r}: {exc}"
+                ) from exc
+
         promoted: list[str] = []
 
         for key, entry in jobs.items():
@@ -299,9 +314,9 @@ class DeliveryStore:
         digest = hashlib.sha256(delivery_id.encode("utf-8")).hexdigest()[:16]
         return self.path.parent / f".{self.path.name}.delivery-{digest}.lock"
 
-    def _read_state_unlocked(self) -> tuple[list[DeliveryRecord], list[str]]:
+    def _read_state_unlocked(self) -> tuple[list[DeliveryRecord], list[str], list[str]]:
         if not self.path.exists():
-            return [], []
+            return [], [], []
         try:
             raw_text = self.path.read_text(encoding="utf-8")
             payload = json.loads(raw_text)
@@ -336,20 +351,42 @@ class DeliveryStore:
             raise DeliveryStoreError(
                 f"invalid pending_promotions field in {self.path}"
             )
+        raw_completed_promos = payload.get("completed_promotions", [])
+        if not isinstance(raw_completed_promos, list) or not all(
+            isinstance(item, str) for item in raw_completed_promos
+        ):
+            raise DeliveryStoreError(
+                f"invalid completed_promotions field in {self.path}"
+            )
         existing_ids = {rec.delivery_id for rec in records}
         pending_promotions = list(
             dict.fromkeys(pid for pid in raw_pending_promos if pid in existing_ids)
         )
-        return records, pending_promotions
+        completed_promotions = list(
+            dict.fromkeys(
+                pid
+                for pid in raw_completed_promos
+                if pid in existing_ids and pid not in pending_promotions
+            )
+        )
+        return records, pending_promotions, completed_promotions
 
     def _write_state_unlocked(
         self,
         records: Sequence[DeliveryRecord],
         pending_promotions: Sequence[str],
+        completed_promotions: Sequence[str] = (),
     ) -> Path:
         existing_ids = {rec.delivery_id for rec in records}
         clean_promos = list(
             dict.fromkeys(pid for pid in pending_promotions if pid in existing_ids)
+        )
+        clean_completed = list(
+            dict.fromkeys(
+                pid
+                for pid in completed_promotions
+                if pid in existing_ids and pid not in clean_promos
+            )
         )
         payload: dict[str, Any] = {
             "version": DELIVERY_STORE_VERSION,
@@ -357,6 +394,8 @@ class DeliveryStore:
         }
         if clean_promos:
             payload["pending_promotions"] = clean_promos
+        if clean_completed:
+            payload["completed_promotions"] = clean_completed
         return _atomic_write_json(self.path, payload)
 
     def load_all(self) -> tuple[DeliveryRecord, ...]:
@@ -364,16 +403,16 @@ class DeliveryStore:
         if not self.path.exists():
             return ()
         with _interprocess_lock(self._store_lock_path):
-            records, _ = self._read_state_unlocked()
+            records, _, _ = self._read_state_unlocked()
             return tuple(records)
 
     def save_all(self, records: Sequence[DeliveryRecord]) -> Path:
         """Atomically persist all DeliveryRecord entries to deliveries.json under lock."""
         with _interprocess_lock(self._store_lock_path):
-            _, pending_promotions = (
-                self._read_state_unlocked() if self.path.exists() else ([], [])
+            _, pending_promotions, completed_promotions = (
+                self._read_state_unlocked() if self.path.exists() else ([], [], [])
             )
-            return self._write_state_unlocked(records, pending_promotions)
+            return self._write_state_unlocked(records, pending_promotions, completed_promotions)
 
     def get(self, delivery_id: str) -> DeliveryRecord | None:
         """Return a DeliveryRecord by delivery_id, or None if not found."""
@@ -403,7 +442,7 @@ class DeliveryStore:
         if not self.path.exists():
             return ()
         with _interprocess_lock(self._store_lock_path):
-            records, pending_promotions = self._read_state_unlocked()
+            records, pending_promotions, _ = self._read_state_unlocked()
             promo_set = set(pending_promotions)
             return tuple(
                 record
@@ -422,7 +461,7 @@ class DeliveryStore:
         mark_pending_promotion: bool = False,
         clear_pending_promotion: bool = False,
     ) -> DeliveryRecord:
-        records, pending_promotions = self._read_state_unlocked()
+        records, pending_promotions, completed_promotions = self._read_state_unlocked()
         stored = record
         for idx, existing in enumerate(records):
             if existing.delivery_id == record.delivery_id:
@@ -434,11 +473,16 @@ class DeliveryStore:
 
         if mark_pending_promotion and stored.delivery_id not in pending_promotions:
             pending_promotions.append(stored.delivery_id)
+            completed_promotions = [
+                pid for pid in completed_promotions if pid != stored.delivery_id
+            ]
         if clear_pending_promotion:
             pending_promotions = [
                 pid for pid in pending_promotions if pid != stored.delivery_id
             ]
-        self._write_state_unlocked(records, pending_promotions)
+            if stored.delivery_id not in completed_promotions:
+                completed_promotions.append(stored.delivery_id)
+        self._write_state_unlocked(records, pending_promotions, completed_promotions)
         return stored
 
     def upsert(self, record: DeliveryRecord) -> DeliveryRecord:
@@ -453,11 +497,11 @@ class DeliveryStore:
 
     def _clear_pending_promotion(self, delivery_id: str) -> None:
         with _interprocess_lock(self._store_lock_path):
-            records, pending_promotions = self._read_state_unlocked()
-            if delivery_id not in pending_promotions:
-                return
+            records, pending_promotions, completed_promotions = self._read_state_unlocked()
             remaining = [pid for pid in pending_promotions if pid != delivery_id]
-            self._write_state_unlocked(records, remaining)
+            if delivery_id not in completed_promotions:
+                completed_promotions.append(delivery_id)
+            self._write_state_unlocked(records, remaining, completed_promotions)
 
     def create_record(
         self,
@@ -487,13 +531,13 @@ class DeliveryStore:
         )
         with _interprocess_lock(self._delivery_lock_path(record.delivery_id)):
             with _interprocess_lock(self._store_lock_path):
-                records, pending_promotions = self._read_state_unlocked()
+                records, pending_promotions, completed_promotions = self._read_state_unlocked()
                 for existing in records:
                     if existing.delivery_id == record.delivery_id:
                         _validate_record_compatible(existing, record)
                         return existing
                 records.append(record)
-                self._write_state_unlocked(records, pending_promotions)
+                self._write_state_unlocked(records, pending_promotions, completed_promotions)
                 return record
 
     def _promote_and_clear_if_durable(
@@ -549,7 +593,7 @@ class DeliveryStore:
 
         with _interprocess_lock(self._delivery_lock_path(record.delivery_id)):
             with _interprocess_lock(self._store_lock_path):
-                records, pending_promotions = self._read_state_unlocked()
+                records, pending_promotions, completed_promotions = self._read_state_unlocked()
                 existing = next(
                     (rec for rec in records if rec.delivery_id == record.delivery_id),
                     None,
@@ -557,15 +601,23 @@ class DeliveryStore:
                 if existing is not None:
                     _validate_record_compatible(existing, record)
                     current = existing
+                    already_cleared_delivered = (
+                        is_record_fully_delivered(existing)
+                        and existing.delivery_id in completed_promotions
+                    )
                 else:
                     records.append(record)
-                    self._write_state_unlocked(records, pending_promotions)
+                    self._write_state_unlocked(records, pending_promotions, completed_promotions)
                     current = record
+                    already_cleared_delivered = False
 
             if current.selected_urls and not current.chunks:
                 raise DeliveryStoreError(
                     f"cannot deliver zero-chunk record {current.delivery_id!r} with selected_urls"
                 )
+
+            if already_cleared_delivered:
+                return build_delivery_result(current)
 
             needs_ledger_tracking = ledger_path is not None and bool(current.selected_urls)
 
