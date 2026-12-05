@@ -1,0 +1,49 @@
+# PashasJobAgent example discovery sources configuration (sources.yaml)
+# Copy to ~/.config/job-crawler/sources.yaml or generate with `job-crawler init`.
+# Note: Always quote "NO" (Norway) for YAML 1.1/1.2 safety.
+
+version: 1
+
+# Public Norwegian early-career job board API (NTNU / Bindeleddet).
+bindeleddet:
+  enabled: true
+  country: "NO"
+
+# Greenhouse public job boards (`boards-api.greenhouse.io/v1/boards/{slug}/jobs`).
+greenhouse:
+  enabled: true
+  boards:
+    - slug: "optiverus"
+      company: "Optiver"
+      default_country: "NL"
+      enabled: true
+    - slug: "anthropic"
+      company: "Anthropic"
+      default_country: "UK"
+      enabled: true
+    - slug: "stripe"
+      company: "Stripe"
+      default_country: "IE"
+      enabled: true
+
+# Lever public postings boards (`api.lever.co/v0/postings/{slug}?mode=json`).
+lever:
+  enabled: true
+  boards:
+    - slug: "apolloresearch"
+      company: "Apollo Research"
+      default_country: "UK"
+      enabled: true
+
+# Optional Brave Web Search API discovery (requires BRAVE_API_KEY in .env or env).
+# When BRAVE_API_KEY is unset, this adapter logs a warning and is skipped cleanly.
+brave_search:
+  enabled: true
+  max_queries_per_run: 12
+  max_results_per_query: 10
+
+# Optional Agent-Reach LinkedIn staging file reader (disabled by default).
+linkedin_staging:
+  enabled: false
+  path: "state/linkedin_candidates.json"
+  max_age_hours: 24

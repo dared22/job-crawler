@@ -1,0 +1,204 @@
+# PashasJobAgent example candidate profile (profile.yaml)
+# Copy to ~/.config/job-crawler/profile.yaml or generate with `job-crawler init`.
+# Note: Always quote "NO" (Norway) so external YAML 1.1 tools never parse it as boolean false.
+
+version: 1
+
+candidate:
+  name: "Alex Example"
+  summary: >-
+    MSc Computer Science & Machine Learning student targeting early-career AI
+    research, applied ML engineering, and quantitative ML roles in Europe.
+  graduation_year: 2027
+  languages:
+    - "English"
+    - "Norwegian"
+  work_authorization:
+    - "EU/EEA"
+  relocation: true
+
+# Career tracks drive discovery queries, lane classification, scoring, and digest diversity.
+# You can add, edit, or remove custom tracks freely.
+tracks:
+  - id: "ai_research"
+    name: "AI Research"
+    icon: "🔬"
+    description: "Research engineering, applied science, and scientific / time-series ML"
+    base_points: 27
+    title_keywords:
+      - "research engineer"
+      - "research scientist"
+      - "applied scientist"
+    body_keywords:
+      - "scientific machine learning"
+      - "time series"
+      - "forecasting"
+      - "stochastic"
+      - "probabilistic"
+    search_queries:
+      - "research engineer intern"
+      - "applied scientist graduate"
+      - "time series forecasting machine learning"
+    require_priority_employer: false
+
+  - id: "ai_engineering"
+    name: "AI Engineering"
+    icon: "🤖"
+    description: "Production machine learning systems, PyTorch, and foundation models"
+    base_points: 24
+    title_keywords:
+      - "machine learning engineer"
+      - "ml engineer"
+      - "ai engineer"
+      - "llm engineer"
+    body_keywords:
+      - "pytorch"
+      - "transformer"
+      - "foundation model"
+      - "deep learning"
+      - "distributed training"
+    search_queries:
+      - "machine learning engineer intern"
+      - "AI engineer graduate"
+      - "LLM engineer junior"
+    require_priority_employer: false
+
+  - id: "quant_ml"
+    name: "Quant + ML"
+    icon: "📈"
+    description: "Quantitative research, systematic trading, and ML in finance"
+    base_points: 26
+    title_keywords:
+      - "quantitative researcher"
+      - "quant developer"
+      - "quantitative analyst"
+    body_keywords:
+      - "systematic trading"
+      - "market making"
+      - "quantitative"
+      - "pricing model"
+    search_queries:
+      - "quantitative researcher intern"
+      - "quant developer graduate"
+    require_priority_employer: false
+
+# Weighted technical skill signals matched against verified job descriptions.
+skill_signals:
+  - label: "PyTorch"
+    terms:
+      - "pytorch"
+    points: 5
+  - label: "Time Series & Forecasting"
+    terms:
+      - "time series"
+      - "time-series"
+      - "forecasting"
+      - "probabilistic forecasting"
+    points: 8
+  - label: "Foundation Models"
+    terms:
+      - "transformer"
+      - "foundation model"
+      - "llm"
+      - "hugging face"
+    points: 5
+  - label: "Python"
+    terms:
+      - "python"
+    points: 3
+
+# Bonus awarded when terms from both groups appear in the same posting.
+cross_bonuses:
+  - label: "ML∩quant"
+    group_a_terms:
+      - "quantitative"
+      - "trading"
+      - "market making"
+      - "asset management"
+    group_b_terms:
+      - "machine learning"
+      - "deep learning"
+      - "pytorch"
+      - "transformer"
+    points: 10
+    flag_name: "ml_quant"
+
+# ISO-2 uppercase country codes (GB is automatically normalized to UK).
+geography:
+  primary_countries:
+    - "NO"
+    - "IE"
+    - "NL"
+    - "CH"
+  secondary_countries:
+    - "UK"
+  preferred_cities:
+    - "oslo"
+    - "amsterdam"
+    - "zurich"
+    - "dublin"
+  remote_ok: true
+
+seniority_targets:
+  - "internship"
+  - "graduate"
+  - "junior"
+
+# Deterministic eligibility filters applied before ranking.
+hard_gates:
+  allow_phd_required: false
+  allow_security_clearance: false
+  max_years_required: 5
+  max_stale_days: 42
+  exclude_senior_titles: true
+  exclude_pure_frontend: true
+  exclude_nontechnical_pm: true
+
+# Priority employers receive an employer-tier boost and satisfy priority-only tracks.
+priority_employers:
+  - name: "Optiver"
+    aliases:
+      - "Optiver Europe"
+    markets:
+      - "NL"
+      - "UK"
+    category: "quant_trading"
+  - name: "Anthropic"
+    aliases: []
+    markets:
+      - "UK"
+      - "IE"
+    category: "frontier_ai"
+  - name: "Stripe"
+    aliases: []
+    markets:
+      - "IE"
+      - "UK"
+    category: "global_tech"
+  - name: "Cognite"
+    aliases: []
+    markets:
+      - "NO"
+    category: "regional_technical_target"
+
+# Result caps, score floor, digest length, and bounded LLM extraction budget.
+limits:
+  max_results: 20
+  max_per_country: 6
+  max_per_employer: 4
+  minimum_score: 55
+  max_digest_chars: 12000
+  max_llm_extractions: 50
+
+# Standalone mode defaults to "warn"; pass `--strict-coverage` or set "error" to fail on shortfalls.
+coverage:
+  mode: "warn"
+  minimum_per_country:
+    "NO": 1
+    "NL": 1
+    "CH": 1
+    "IE": 1
+
+# Default delivery channel: "terminal" (local preview) or "telegram" (Telegram Bot API).
+delivery:
+  default_channel: "terminal"
