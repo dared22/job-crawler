@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 from datetime import datetime, timedelta, timezone
@@ -19,6 +20,7 @@ from job_crawler.models import (
     BoardTarget,
     BraveSearchConfig,
     CandidateProfile,
+    FinnSourceConfig,
     GeographyConfig,
     HardGatesConfig,
     LinkedInStagingConfig,
@@ -32,13 +34,18 @@ from job_crawler.sources import (
     BraveSearchAdapter,
     BraveSearchError,
     BraveSearchProvider,
+    FINN_SEARCH_URL,
+    FinnAdapter,
     GreenhouseAdapter,
     LeverAdapter,
     LinkedInStagingAdapter,
     SearchHit,
     build_brave_queries,
+    build_finn_queries,
+    canonical_finn_url,
     discover_leads,
     infer_country,
+    parse_finn_search_html,
     strip_html,
 )
 
@@ -992,3 +999,435 @@ def test_fetch_linkedin_verifies_detail_job_id_for_description_completeness(
     report_fb = collector.collect(config, tmp_path / "fb.json", 900, executable="test")
     assert report_fb["candidates"][0]["detail_status"] == "fetched"
     assert report_fb["candidates"][0]["description_complete"] is False
+
+
+# ---------------------------------------------------------------------------
+# FINN.no SSR discovery adapter
+# ---------------------------------------------------------------------------
+
+
+def _make_finn_search_html(
+    docs: list[dict[str, Any]],
+    *,
+    encode_base64: bool = True,
+) -> str:
+    payload = {
+        "queries": [
+            {
+                "state": {
+                    "data": {
+                        "docs": docs,
+                    }
+                }
+            }
+        ]
+    }
+    raw_json = json.dumps(payload)
+    body = (
+        base64.b64encode(raw_json.encode("utf-8")).decode("ascii")
+        if encode_base64
+        else raw_json
+    )
+    return (
+        "<!doctype html><html><body>"
+        f'<script type="application/json" data-react-query-state>{body}</script>'
+        "</body></html>"
+    )
+
+
+def test_canonical_finn_url_validation() -> None:
+    assert canonical_finn_url(479708992) == "https://finn.no/job/ad/479708992"
+    assert canonical_finn_url(" 479708992 ") == "https://finn.no/job/ad/479708992"
+    assert canonical_finn_url(True) is None
+    assert canonical_finn_url(None) is None
+    assert canonical_finn_url("") is None
+    assert canonical_finn_url("479708992?foo=1") is None
+    assert canonical_finn_url("../479708992") is None
+    # Reject non-ASCII Unicode digits (e.g., Arabic-Indic digits).
+    assert canonical_finn_url("١٢٣٤٥") is None
+
+
+def test_build_finn_queries_explicit_derived_and_bounded() -> None:
+    profile = _sample_profile()
+
+    explicit_cfg = FinnSourceConfig(
+        enabled=True,
+        queries=("  machine learning  ", "Machine Learning", "pytorch"),
+        max_queries_per_run=2,
+    )
+    assert build_finn_queries(profile, explicit_cfg) == ["machine learning", "pytorch"]
+
+    derived_cfg = FinnSourceConfig(enabled=True, max_queries_per_run=3)
+    assert build_finn_queries(profile, derived_cfg) == [
+        "climate ml intern",
+        "weather forecasting ml",
+        "ml systems engineer graduate",
+    ]
+
+    zero_cfg = FinnSourceConfig(enabled=True, max_queries_per_run=0)
+    assert build_finn_queries(profile, zero_cfg) == []
+
+
+def test_parse_finn_search_html_base64_and_raw_json() -> None:
+    sample_docs = [
+        {"id": 479708992, "type": "job", "heading": "ML Engineer", "company_name": "Equinor"},
+        {"id": 999, "type": "banner", "heading": "Sponsored"},
+        {"id": "bad-id", "type": "job", "heading": "Broken"},
+    ]
+    parsed_b64, found_b64 = parse_finn_search_html(
+        _make_finn_search_html(sample_docs, encode_base64=True)
+    )
+    assert found_b64 is True
+    assert len(parsed_b64) == 1
+    assert parsed_b64[0]["id"] == 479708992
+
+    parsed_raw, found_raw = parse_finn_search_html(
+        _make_finn_search_html(sample_docs, encode_base64=False)
+    )
+    assert found_raw is True
+    assert len(parsed_raw) == 1
+    assert parsed_raw[0]["id"] == 479708992
+
+    parsed_missing, found_missing = parse_finn_search_html("<html><body>No state</body></html>")
+    assert found_missing is False
+    assert parsed_missing == []
+
+
+def test_finn_adapter_date_only_deadline_kept_same_day_dropped_next_day() -> None:
+    profile = _sample_profile()
+    recent_ms = int((NOW - timedelta(days=1)).timestamp() * 1000)
+    html = _make_finn_search_html(
+        [
+            {
+                "ad_id": 479709001,
+                "type": "job",
+                "heading": "ML Engineer — Same Day Deadline",
+                "company_name": "Nordic AI AS",
+                "location": "Oslo",
+                "published": recent_ms,
+                "deadline": "2026-12-05",
+            }
+        ]
+    )
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=html)
+
+    cfg = FinnSourceConfig(enabled=True, queries=("ml",))
+    same_day_adapter = FinnAdapter(
+        cfg,
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+        now=datetime(2026, 12, 5, 11, 0, tzinfo=timezone.utc),
+    )
+    leads_same_day, _ = same_day_adapter.fetch(profile)
+    assert len(leads_same_day) == 1
+    assert leads_same_day[0].deadline == "2026-12-05"
+
+    next_day_adapter = FinnAdapter(
+        cfg,
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+        now=datetime(2026, 12, 6, 0, 1, tzinfo=timezone.utc),
+    )
+    leads_next_day, _ = next_day_adapter.fetch(profile)
+    assert leads_next_day == []
+
+
+def test_finn_adapter_fetches_dedups_filters_and_paginates() -> None:
+    profile = _sample_profile()
+    recent_ms = int((NOW - timedelta(days=2)).timestamp() * 1000)
+    stale_ms = int((NOW - timedelta(days=90)).timestamp() * 1000)
+    future_deadline_ms = int((NOW + timedelta(days=14)).timestamp() * 1000)
+    past_deadline_ms = int((NOW - timedelta(days=1)).timestamp() * 1000)
+
+    seen_requests: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        q = request.url.params.get("q", "")
+        page = request.url.params.get("page", "1")
+        seen_requests.append((q, page))
+        if q == "ml" and page == "1":
+            return httpx.Response(
+                200,
+                text=_make_finn_search_html(
+                    [
+                        {
+                            "ad_id": 479708992,
+                            "type": "job",
+                            "heading": "Graduate Machine Learning Engineer",
+                            "job_title": "Machine Learning Engineer",
+                            "company_name": "Nordic AI AS",
+                            "location": "Oslo",
+                            "published": recent_ms,
+                            "deadline": future_deadline_ms,
+                            "labels": [{"text": "Heltid"}],
+                        },
+                        {
+                            "ad_id": 479708993,
+                            "type": "job",
+                            "heading": "Expired Role",
+                            "company_name": "OldCo",
+                            "location": "Bergen",
+                            "published": recent_ms,
+                            "deadline": past_deadline_ms,
+                        },
+                        {
+                            "ad_id": 479708994,
+                            "type": "job",
+                            "heading": "Stale Undated Role",
+                            "company_name": "OldCo",
+                            "location": "Trondheim",
+                            "published": stale_ms,
+                        },
+                    ]
+                ),
+            )
+        if q == "ml" and page == "2":
+            # Page 2 returns one new doc and repeats one already seen doc
+            return httpx.Response(
+                200,
+                text=_make_finn_search_html(
+                    [
+                        {
+                            "ad_id": 479708992,
+                            "type": "job",
+                            "heading": "Graduate Machine Learning Engineer",
+                            "company_name": "Nordic AI AS",
+                            "location": "Oslo",
+                            "published": recent_ms,
+                        },
+                        {
+                            "id": 479708995,
+                            "type": "job",
+                            "heading": "AI Research Intern",
+                            "company_name": "SINTEF",
+                            "locations": ["Trondheim", "Norway"],
+                            "published": recent_ms,
+                        },
+                    ]
+                ),
+            )
+        if q == "ml" and page == "3":
+            # Page 3 repeats page 2 -> pagination must stop early
+            return httpx.Response(
+                200,
+                text=_make_finn_search_html(
+                    [
+                        {
+                            "id": 479708995,
+                            "type": "job",
+                            "heading": "AI Research Intern",
+                            "company_name": "SINTEF",
+                            "location": "Trondheim",
+                            "published": recent_ms,
+                        }
+                    ]
+                ),
+            )
+        return httpx.Response(200, text=_make_finn_search_html([]))
+
+    cfg = FinnSourceConfig(
+        enabled=True,
+        country="NO",
+        queries=("ml", "pytorch"),
+        max_queries_per_run=2,
+        max_pages_per_query=4,
+    )
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    adapter = FinnAdapter(cfg, client=client, now=NOW)
+    leads, attempts = adapter.fetch(profile)
+
+    assert len(attempts) == 1
+    assert attempts[0].id == "finn"
+    assert attempts[0].country == "NO"
+    assert attempts[0].status == "ok"
+    assert attempts[0].new_count == 2
+    assert [lead.url for lead in leads] == [
+        "https://finn.no/job/ad/479708992",
+        "https://finn.no/job/ad/479708995",
+    ]
+    assert all(lead.needs_page_fetch is True for lead in leads)
+    assert all(lead.evidence_verified is False for lead in leads)
+    assert leads[0].company == "Nordic AI AS"
+    assert leads[0].country == "NO"
+    assert "Labels: Heltid" in (leads[0].description or "")
+    # Page 4 for "ml" was NOT requested because page 3 repeated seen ads.
+    assert ("ml", "4") not in seen_requests
+
+
+def test_finn_adapter_blocked_halts_remaining_queries() -> None:
+    profile = _sample_profile()
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.params.get("q", ""))
+        return httpx.Response(429, text="Too Many Requests")
+
+    cfg = FinnSourceConfig(enabled=True, queries=("q1", "q2"))
+    adapter = FinnAdapter(cfg, client=httpx.Client(transport=httpx.MockTransport(handler)), now=NOW)
+    leads, attempts = adapter.fetch(profile)
+
+    assert leads == []
+    assert len(attempts) == 1
+    assert attempts[0].status == "blocked"
+    assert "429" in (attempts[0].warning or "")
+    assert calls == ["q1"]
+
+
+def test_finn_adapter_missing_react_query_state_reports_error() -> None:
+    profile = _sample_profile()
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html><body><h1>Challenge page</h1></body></html>")
+
+    cfg = FinnSourceConfig(enabled=True, queries=("ml",))
+    adapter = FinnAdapter(cfg, client=httpx.Client(transport=httpx.MockTransport(handler)), now=NOW)
+    leads, attempts = adapter.fetch(profile)
+
+    assert leads == []
+    assert len(attempts) == 1
+    assert attempts[0].status == "error"
+    assert "missing or invalid FINN search state" in (attempts[0].warning or "")
+
+
+def test_discover_leads_includes_finn_adapter() -> None:
+    profile = _sample_profile()
+    recent_ms = int((NOW - timedelta(days=1)).timestamp() * 1000)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url).startswith(FINN_SEARCH_URL):
+            return httpx.Response(
+                200,
+                text=_make_finn_search_html(
+                    [
+                        {
+                            "ad_id": 479708999,
+                            "type": "job",
+                            "heading": "Graduate AI Engineer",
+                            "company_name": "Kongsberg",
+                            "location": "Oslo",
+                            "published": recent_ms,
+                        }
+                    ]
+                ),
+            )
+        return httpx.Response(404)
+
+    sources_cfg = SourcesConfig(
+        bindeleddet=BindeleddetSourceConfig(enabled=False),
+        finn=FinnSourceConfig(enabled=True, queries=("ai engineer",)),
+        greenhouse=ATSBoardsConfig(enabled=False),
+        lever=ATSBoardsConfig(enabled=False),
+        brave_search=BraveSearchConfig(enabled=False),
+        linkedin_staging=LinkedInStagingConfig(enabled=False),
+    )
+    leads, attempts = discover_leads(
+        profile,
+        sources_cfg,
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+        now=NOW,
+    )
+    assert len(leads) == 1
+    assert leads[0].url == "https://finn.no/job/ad/479708999"
+    assert [a.id for a in attempts] == ["finn"]
+    assert attempts[0].status == "ok"
+
+
+def test_finn_adapter_date_only_deadline_uses_oslo_calendar_date() -> None:
+    from zoneinfo import ZoneInfo
+
+    profile = _sample_profile()
+    oslo_tz = ZoneInfo("Europe/Oslo")
+    html = _make_finn_search_html(
+        [
+            {
+                "ad_id": 479709200,
+                "type": "job",
+                "heading": "Machine Learning Engineer",
+                "company_name": "Oslo AI",
+                "location": "Oslo",
+                "deadline": "2026-12-05",
+            }
+        ]
+    )
+    cfg = FinnSourceConfig(enabled=True, queries=("ml",))
+
+    # 2026-12-05 23:30 Oslo == 2026-12-05 22:30 UTC -> still active in Oslo.
+    for ts in (
+        datetime(2026, 12, 5, 22, 30, tzinfo=timezone.utc),
+        datetime(2026, 12, 5, 23, 30, tzinfo=oslo_tz),
+    ):
+        client = httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(200, text=html)))
+        leads, _ = FinnAdapter(cfg, client=client, now=ts).fetch(profile)
+        assert len(leads) == 1
+        assert leads[0].deadline == "2026-12-05"
+
+    # 2026-12-06 00:30 Oslo == 2026-12-05 23:30 UTC -> expired in Oslo regardless of `now` tz.
+    for ts in (
+        datetime(2026, 12, 5, 23, 30, tzinfo=timezone.utc),
+        datetime(2026, 12, 6, 0, 30, tzinfo=oslo_tz),
+    ):
+        client = httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(200, text=html)))
+        leads, _ = FinnAdapter(cfg, client=client, now=ts).fetch(profile)
+        assert leads == []
+
+
+def test_finn_adapter_handles_malformed_and_oversized_timestamps_without_losing_valid_ads() -> None:
+    profile = _sample_profile()
+    recent_ms = int((NOW - timedelta(days=2)).timestamp() * 1000)
+
+    html = _make_finn_search_html(
+        [
+            {
+                "ad_id": 479709301,
+                "type": "job",
+                "heading": "Oversized Int Timestamp Role",
+                "company_name": "WeirdCo",
+                "location": "Oslo",
+                "published": 10**400,
+                "deadline": "0001-01-01T00:00:00+01:00",
+            },
+            {
+                "ad_id": 479709302,
+                "type": "job",
+                "heading": "Huge Digit String Timestamp Role",
+                "company_name": "StringCo",
+                "location": "Oslo",
+                "published": "9" * 5000,
+                "deadline": "9999-12-31T23:59:59-12:00",
+            },
+            {
+                "ad_id": 479709303,
+                "type": "job",
+                "heading": "Valid ML Engineer",
+                "company_name": "GoodCo",
+                "location": "Oslo",
+                "published": recent_ms,
+            },
+        ]
+    )
+    sources_cfg = SourcesConfig(
+        bindeleddet=BindeleddetSourceConfig(enabled=False),
+        finn=FinnSourceConfig(enabled=True, queries=("ml",)),
+        greenhouse=ATSBoardsConfig(enabled=False),
+        lever=ATSBoardsConfig(enabled=False),
+        brave_search=BraveSearchConfig(enabled=False),
+        linkedin_staging=LinkedInStagingConfig(enabled=False),
+    )
+
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, text=html))
+    ) as client:
+        leads, attempts = discover_leads(profile, sources_cfg, client=client, now=NOW)
+
+    assert len(attempts) == 1
+    assert attempts[0].id == "finn"
+    assert attempts[0].status == "ok"
+    urls = [lead.url for lead in leads]
+    assert "https://finn.no/job/ad/479709303" in urls
+    assert "https://finn.no/job/ad/479709301" in urls
+    assert "https://finn.no/job/ad/479709302" in urls
+    by_url = {lead.url: lead for lead in leads}
+    assert by_url["https://finn.no/job/ad/479709301"].posted_at is None
+    assert by_url["https://finn.no/job/ad/479709301"].deadline is None
+    assert by_url["https://finn.no/job/ad/479709302"].posted_at is None
+    assert by_url["https://finn.no/job/ad/479709302"].deadline is None

@@ -976,3 +976,45 @@ def test_url_canonicalization_flags_and_empty_run() -> None:
     )
     assert empty_res.artifact.message.startswith("💼 No new job matches this week.")
     validate_digest(empty_res.artifact.message)
+
+
+def test_hard_gate_uses_oslo_calendar_date_for_finn_date_only_deadline() -> None:
+    profile = custom_profile(
+        geography=GeographyConfig(primary_countries=("NO",), secondary_countries=())
+    )
+    finn_candidate = verified_job(
+        url="https://finn.no/job/ad/479709555",
+        source="finn",
+        location="Oslo",
+        country="NO",
+        deadline="2026-12-05",
+    )
+    finn_dict = finn_candidate.model_dump()
+    # 2026-12-05T22:30Z == 2026-12-05 23:30 Oslo -> still eligible on deadline day.
+    assert (
+        hard_gate(finn_dict, datetime(2026, 12, 5, 22, 30, tzinfo=timezone.utc), profile)
+        is None
+    )
+    # 2026-12-05T23:30Z == 2026-12-06 00:30 Oslo -> expired after Oslo midnight.
+    assert (
+        hard_gate(finn_dict, datetime(2026, 12, 5, 23, 30, tzinfo=timezone.utc), profile)
+        == "deadline_passed"
+    )
+    # Also verify via full run_pipeline using the VerifiedCandidate model directly.
+    sources = [SourceAttempt(id="finn", country="NO", status="ok")]
+    kept = run_pipeline(
+        [finn_candidate],
+        sources,
+        profile,
+        {"version": 2, "jobs": {}},
+        now=datetime(2026, 12, 5, 22, 30, tzinfo=timezone.utc),
+    )
+    assert kept.artifact.selected_urls == ("https://finn.no/job/ad/479709555",)
+    expired = run_pipeline(
+        [finn_candidate],
+        sources,
+        profile,
+        {"version": 2, "jobs": {}},
+        now=datetime(2026, 12, 5, 23, 30, tzinfo=timezone.utc),
+    )
+    assert expired.artifact.selected_urls == ()

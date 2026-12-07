@@ -5,7 +5,7 @@ Standalone, local-first early-career job discovery, verification, ranking, and d
 ## Features
 
 - **CV onboarding (`job-crawler init`)**: Extracts text from `.pdf`, `.md`, or `.txt` CVs, displays an explicit pre-LLM privacy disclosure before sending any text, suggests tailored career tracks, and writes validated `profile.yaml` and `sources.yaml` outside the repository.
-- **Failure-isolated discovery (`job-crawler run`)**: Collects leads from Greenhouse, Lever, Bindeleddet, optional Brave Web Search, and optional Agent-Reach LinkedIn staging without a single failing source aborting a run.
+- **Failure-isolated discovery (`job-crawler run`)**: Collects leads from Greenhouse, Lever, Bindeleddet, FINN.no, optional Brave Web Search, and optional Agent-Reach LinkedIn staging without a single failing source aborting a run.
 - **Bounded two-stage verification**: Deterministically pre-filters and caps shortlisted leads, verifies live posting pages, and extracts structured factual evidence with strict anti-hallucination prompts (`null` when missing).
 - **Configurable deterministic ranking & ledger**: Ranks roles against dynamic custom tracks, skill signals, cross-bonuses, geography, priority employers, and hard gates, tracking state in a v2 `jobs.json` ledger with `pending_delivery` -> `reported` promotion.
 - **Chunked delivery & recovery (`job-crawler deliver`)**: Splits digests exceeding 4,096 characters on whole job-card boundaries, sends plain Unicode directly via Telegram Bot API or terminal, and resumes partial sends strictly from the first unsent chunk (`deliver --retry`).

@@ -18,6 +18,14 @@ from job_crawler.sources.brave_search import (
     PlannedQuery,
     build_brave_queries,
 )
+from job_crawler.sources.finn import (
+    FINN_AD_URL_TMPL,
+    FINN_SEARCH_URL,
+    FinnAdapter,
+    build_finn_queries,
+    canonical_finn_url,
+    parse_finn_search_html,
+)
 from job_crawler.sources.greenhouse import GREENHOUSE_API_URL_TMPL, GreenhouseAdapter
 from job_crawler.sources.lever import LEVER_API_URL_TMPL, LeverAdapter
 from job_crawler.sources.linkedin_staging import LinkedInStagingAdapter
@@ -31,6 +39,9 @@ __all__ = [
     "BraveSearchAdapter",
     "BraveSearchError",
     "BraveSearchProvider",
+    "FINN_AD_URL_TMPL",
+    "FINN_SEARCH_URL",
+    "FinnAdapter",
     "GREENHOUSE_API_URL_TMPL",
     "GreenhouseAdapter",
     "LEVER_API_URL_TMPL",
@@ -42,8 +53,11 @@ __all__ = [
     "SourceAdapter",
     "build_adapters",
     "build_brave_queries",
+    "build_finn_queries",
     "canonical_bindeleddet_url",
+    "canonical_finn_url",
     "discover_leads",
     "infer_country",
+    "parse_finn_search_html",
     "strip_html",
 ]

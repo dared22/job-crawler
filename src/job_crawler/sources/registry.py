@@ -15,6 +15,7 @@ from job_crawler.sources._utils import DEFAULT_HTTP_TIMEOUT, fallback_attempt_co
 from job_crawler.sources.base import SearchProvider, SourceAdapter
 from job_crawler.sources.bindeleddet import BindeleddetAdapter
 from job_crawler.sources.brave_search import BraveSearchAdapter
+from job_crawler.sources.finn import FinnAdapter
 from job_crawler.sources.greenhouse import GreenhouseAdapter
 from job_crawler.sources.lever import LeverAdapter
 from job_crawler.sources.linkedin_staging import LinkedInStagingAdapter
@@ -38,6 +39,16 @@ def build_adapters(
         adapters.append(
             BindeleddetAdapter(
                 sources_config.bindeleddet,
+                client=client,
+                timeout=timeout,
+                now=now,
+            )
+        )
+
+    if sources_config.finn.enabled:
+        adapters.append(
+            FinnAdapter(
+                sources_config.finn,
                 client=client,
                 timeout=timeout,
                 now=now,

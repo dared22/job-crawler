@@ -430,6 +430,12 @@ def test_fetcher_validates_schemes_follows_safe_redirects_and_detects_closed() -
 
     assert html_to_text("<p>Hello</p><script>x</script><p>World</p>") == "Hello World"
     assert detect_closed_posting("This role has been filled.") == "role has been filled"
+    assert detect_closed_posting("Beklager, annonsen er utløpt.") == "annonsen er utløpt"
+    assert detect_closed_posting("Denne stillingen er besatt.") == "stillingen er besatt"
+    assert (
+        detect_closed_posting("Søknadsfristen er utløpt for denne stillingen.")
+        == "søknadsfristen er utløpt"
+    )
 
 
 def test_evidence_extraction_preserves_nulls_and_verifies_only_inspected_text() -> None:
@@ -2523,3 +2529,360 @@ def test_query_id_redirect_slug_closure_scoped_nav_chrome_auth_and_fq_schema_typ
         assert c_ok.evidence_verified is True
         assert c_ok.country == "NO"
         assert "Oslo" in c_ok.location
+
+
+def test_detect_closed_posting_norwegian_finn_phrases() -> None:
+    assert detect_closed_posting("Beklager, annonsen er utløpt og kan ikke lenger søkes på.")
+    assert detect_closed_posting("Stillingsannonsen er utløpt.")
+    assert detect_closed_posting("Søknadsfristen er utløpt for denne stillingen.")
+    assert detect_closed_posting("Denne stillingen er besatt.")
+    assert detect_closed_posting("Denne annonsen er inaktiv.")
+    assert detect_closed_posting("Vi søker en dyktig Machine Learning Engineer i Oslo.") is None
+    assert (
+        detect_closed_posting(
+            "Vi vurderer søknader fortløpende og stillingen kan bli besatt før søknadsfristen er utløpt."
+        )
+        is None
+    )
+
+
+def test_fetch_posting_page_detects_unpunctuated_norwegian_closure_block() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/job/ad/expired":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                text=(
+                    "<html><body><main>"
+                    "<h1>Machine Learning Engineer</h1>"
+                    "<p>Annonsen er utløpt</p>"
+                    "<p>Se lignende stillinger i Oslo</p>"
+                    "</main></body></html>"
+                ),
+            )
+        if request.url.path == "/job/ad/expired_comma":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                text=(
+                    "<html><body><main>"
+                    "<h1>Machine Learning Engineer</h1>"
+                    "<p>Denne annonsen er utløpt, og kan ikke lenger søkes på.</p>"
+                    "</main></body></html>"
+                ),
+            )
+        if request.url.path == "/job/ad/active":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                text=(
+                    "<html><body><main>"
+                    "<h1>Machine Learning Engineer</h1>"
+                    "<p>Vi vurderer søknader fortløpende og stillingen kan bli besatt før\n"
+                    "søknadsfristen er utløpt.</p>"
+                    "</main></body></html>"
+                ),
+            )
+        return httpx.Response(404, text="Not found")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        expired_page = fetch_posting_page("https://finn.no/job/ad/expired", client=client)
+        assert expired_page.ok is True
+        assert expired_page.is_closed is True
+        assert expired_page.closed_phrase == "annonsen er utløpt"
+
+        expired_comma_page = fetch_posting_page(
+            "https://finn.no/job/ad/expired_comma", client=client
+        )
+        assert expired_comma_page.ok is True
+        assert expired_comma_page.is_closed is True
+        assert expired_comma_page.closed_phrase == "annonsen er utløpt"
+
+        active_page = fetch_posting_page("https://finn.no/job/ad/active", client=client)
+        assert active_page.ok is True
+        assert active_page.is_closed is False
+        assert active_page.closed_phrase is None
+    # Active FINN ads frequently mention conditional/future hiring before the deadline.
+    assert (
+        detect_closed_posting(
+            "Vi vurderer søknader fortløpende, og stillingen kan bli besatt før søknadsfristen er utløpt."
+        )
+        is None
+    )
+    assert (
+        detect_closed_posting(
+            "Når søknadsfristen er utløpt, går vi gjennom alle innkomne søknader."
+        )
+        is None
+    )
+    assert (
+        detect_closed_posting(
+            "Dersom stillingen er besatt før fristen, vil annonsen bli avpublisert."
+        )
+        is None
+    )
+
+
+def test_finn_norwegian_unicode_title_verification() -> None:
+    profile = _profile()
+    finn_html = (
+        "<html><head>"
+        '<script type="application/ld+json">'
+        + json.dumps(
+            {
+                "script:ld+json": {
+                    "@context": "https://schema.org",
+                    "@type": "JobPosting",
+                    # Decomposed NFD ("a" + combining ring) must match composed NFC discovery title.
+                    "title": "Ra\u030adgiver maskinlæring",
+                    "hiringOrganization": {"@type": "Organization", "name": "Nordisk AI AS"},
+                    "jobLocation": {
+                        "@type": "Place",
+                        "address": {
+                            "@type": "PostalAddress",
+                            "addressLocality": "Oslo",
+                            "addressCountry": "NO",
+                        },
+                    },
+                    "url": "https://finn.no/job/ad/479708992",
+                }
+            }
+        )
+        + "</script></head><body><main>"
+        "<h1>Rådgiver maskinlæring</h1>"
+        "<p>Arbeidssted: Oslo, Norge. Vi søker en rådgiver maskinlæring med erfaring i "
+        "Python, PyTorch og C++ / C# for tidsserieanalyse. Stillingen kan bli besatt før "
+        "søknadsfristen er utløpt.</p>"
+        "</main></body></html>"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host in {"finn.no", "www.finn.no"}:
+            return httpx.Response(
+                200,
+                text=finn_html,
+                headers={"content-type": "text/html; charset=utf-8"},
+            )
+        return httpx.Response(404)
+
+    llm = FakeLLMClient(
+        [
+            PostingEvidence(
+                open=True,
+                deadline="2026-12-30",
+                rolling=False,
+                phd_required=False,
+                security_clearance=False,
+                years_required=0,
+                seniority="junior",
+                lane="climate_ml",
+                skills=("Python", "PyTorch", "C++"),
+                why="Strong Norwegian ML role matching Python and PyTorch experience.",
+            )
+        ]
+    )
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        candidate, used = extract_lead_evidence(
+            RawLead(
+                title="Rådgiver maskinlæring",
+                company="Nordisk AI AS",
+                location="Oslo",
+                country="NO",
+                url="https://finn.no/job/ad/479708992",
+                source_id="finn",
+                needs_page_fetch=True,
+                evidence_verified=False,
+            ),
+            profile,
+            llm,
+            http_client=client,
+        )
+    assert used is True
+    assert candidate.evidence_verified is True
+    assert candidate.rejection_reason is None
+    assert candidate.country == "NO"
+
+
+def test_fetch_posting_page_detects_nbsp_norwegian_closure_and_preserves_pre_lines() -> None:
+    profile = _profile()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/job/ad/expired_nbsp":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                text=(
+                    "<html><body><main>"
+                    "<h1>Machine Learning Engineer</h1>"
+                    "<p>Annonsen&nbsp;er utløpt</p>"
+                    "</main></body></html>"
+                ),
+            )
+        if request.url.path == "/job/ad/pre_location":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                text=(
+                    "<html><body><main>"
+                    "<h1>Graduate Climate ML Engineer</h1>"
+                    "<pre>Job location: Oslo\nOffice location: Switzerland</pre>"
+                    "<p>Build climate ML models in Python and PyTorch.</p>"
+                    "</main></body></html>"
+                ),
+            )
+        return httpx.Response(404, text="Not found")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        nbsp_page = fetch_posting_page("https://finn.no/job/ad/expired_nbsp", client=client)
+        assert nbsp_page.ok is True
+        assert nbsp_page.is_closed is True
+        assert nbsp_page.closed_phrase == "annonsen er utløpt"
+
+        pre_page = fetch_posting_page("https://finn.no/job/ad/pre_location", client=client)
+        assert pre_page.ok is True
+        assert "Job location: Oslo\nOffice location: Switzerland" in pre_page.main_block_text
+
+        llm = FakeLLMClient(
+            [
+                PostingEvidence(
+                    open=True,
+                    deadline="2026-12-30",
+                    rolling=False,
+                    phd_required=False,
+                    security_clearance=False,
+                    years_required=0,
+                    seniority="graduate",
+                    lane="climate_ml",
+                    skills=("Python", "PyTorch"),
+                    why="Climate ML role in Oslo using Python and PyTorch.",
+                )
+            ]
+        )
+        candidate, used = extract_lead_evidence(
+            RawLead(
+                title="Graduate Climate ML Engineer",
+                company="Nordic Climate Lab",
+                location="Oslo",
+                country="NO",
+                url="https://finn.no/job/ad/pre_location",
+                source_id="finn",
+                needs_page_fetch=True,
+                evidence_verified=False,
+            ),
+            profile,
+            llm,
+            http_client=client,
+        )
+    assert used is True
+    assert candidate.evidence_verified is True
+    assert candidate.country == "NO"
+
+
+def test_fetch_posting_page_finn_badge_br_comma_and_pre_line_location() -> None:
+    profile = _profile()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/job/ad/fristen_badge":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                text=(
+                    "<html><body><main>"
+                    "<div><span>Fristen er utløpt</span></div>"
+                    "<h1>Data Scientist</h1>"
+                    "<dl><dt>Søknadsfrist</dt><dd>Snarest</dd></dl>"
+                    "</main></body></html>"
+                ),
+            )
+        if request.url.path == "/job/ad/comma_banner":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                text=(
+                    "<html><body><main>"
+                    "<h1>Data Scientist</h1>"
+                    "<p>Annonsen er utløpt, se lignende stillinger.</p>"
+                    "</main></body></html>"
+                ),
+            )
+        if request.url.path == "/job/ad/active_br":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                text=(
+                    "<html><body><main>"
+                    "<h1>Machine Learning Engineer</h1>"
+                    "<p>Vi vurderer søknader fortløpende og stillingen kan bli besatt før<br>"
+                    "søknadsfristen er utløpt.</p>"
+                    "</main></body></html>"
+                ),
+            )
+        if request.url.path == "/job/ad/pre_line_loc":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                text=(
+                    "<html><body><main>"
+                    "<h1>Graduate Climate ML Engineer</h1>"
+                    '<div style="white-space: pre-line">Location: Oslo\n'
+                    "Company headquarters: Sweden</div>"
+                    "<p>Build climate ML models in Python and PyTorch.</p>"
+                    "</main></body></html>"
+                ),
+            )
+        return httpx.Response(404, text="Not found")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        badge_page = fetch_posting_page("https://finn.no/job/ad/fristen_badge", client=client)
+        assert badge_page.ok is True
+        assert badge_page.is_closed is True
+        assert badge_page.closed_phrase == "fristen er utløpt"
+
+        comma_page = fetch_posting_page("https://finn.no/job/ad/comma_banner", client=client)
+        assert comma_page.ok is True
+        assert comma_page.is_closed is True
+        assert comma_page.closed_phrase == "annonsen er utløpt"
+
+        br_page = fetch_posting_page("https://finn.no/job/ad/active_br", client=client)
+        assert br_page.ok is True
+        assert br_page.is_closed is False
+        assert br_page.closed_phrase is None
+
+        pre_line_page = fetch_posting_page("https://finn.no/job/ad/pre_line_loc", client=client)
+        assert pre_line_page.ok is True
+        assert "Location: Oslo\nCompany headquarters: Sweden" in pre_line_page.main_block_text
+
+        llm = FakeLLMClient(
+            [
+                PostingEvidence(
+                    open=True,
+                    deadline="2026-12-30",
+                    rolling=False,
+                    phd_required=False,
+                    security_clearance=False,
+                    years_required=0,
+                    seniority="graduate",
+                    lane="climate_ml",
+                    skills=("Python", "PyTorch"),
+                    why="Climate ML role in Oslo using Python and PyTorch.",
+                )
+            ]
+        )
+        candidate, used = extract_lead_evidence(
+            RawLead(
+                title="Graduate Climate ML Engineer",
+                company="Nordic Climate Lab",
+                location="Oslo",
+                country="NO",
+                url="https://finn.no/job/ad/pre_line_loc",
+                source_id="finn",
+                needs_page_fetch=True,
+                evidence_verified=False,
+            ),
+            profile,
+            llm,
+            http_client=client,
+        )
+    assert used is True
+    assert candidate.evidence_verified is True
+    assert candidate.country == "NO"

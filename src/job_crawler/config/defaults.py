@@ -24,6 +24,7 @@ from job_crawler.models.source import (
     BindeleddetSourceConfig,
     BoardTarget,
     BraveSearchConfig,
+    FinnSourceConfig,
     LinkedInStagingConfig,
     SourcesConfig,
 )
@@ -274,6 +275,7 @@ def default_sources_config() -> SourcesConfig:
     return SourcesConfig(
         version=1,
         bindeleddet=BindeleddetSourceConfig(enabled=True, country="NO"),
+        finn=FinnSourceConfig(enabled=True, country="NO"),
         greenhouse=ATSBoardsConfig(
             enabled=True,
             boards=[

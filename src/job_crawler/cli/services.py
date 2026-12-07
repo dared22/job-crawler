@@ -57,7 +57,12 @@ from job_crawler.pipeline import (
     save_ledger,
     validate_digest,
 )
-from job_crawler.sources import BINDELEDDET_API_URL, discover_leads
+from job_crawler.sources import (
+    BINDELEDDET_API_URL,
+    FINN_SEARCH_URL,
+    discover_leads,
+    parse_finn_search_html,
+)
 
 LLMClientFactory = Callable[[SecretsConfig], LLMClient]
 HTTPClientFactory = Callable[[], httpx.Client | None]
@@ -768,6 +773,36 @@ def _handle_doctor_network(
             except (httpx.HTTPError, OSError) as exc:
                 checks.append(
                     DoctorCheck("Network: Bindeleddet", "warn", f"Unreachable: {type(exc).__name__}")
+                )
+
+        if sources is not None and sources.finn.enabled:
+            try:
+                resp = client.get(
+                    FINN_SEARCH_URL,
+                    params={"q": "developer"},
+                    headers={"User-Agent": "job-crawler/1.0"},
+                )
+                if resp.status_code == 200:
+                    _, found_state = parse_finn_search_html(resp.text)
+                    if found_state:
+                        checks.append(
+                            DoctorCheck("Network: FINN.no", "ok", "Job search reachable (HTTP 200)")
+                        )
+                    else:
+                        checks.append(
+                            DoctorCheck(
+                                "Network: FINN.no",
+                                "warn",
+                                "HTTP 200 without FINN search state (possible challenge page)",
+                            )
+                        )
+                else:
+                    checks.append(
+                        DoctorCheck("Network: FINN.no", "warn", f"Returned HTTP {resp.status_code}")
+                    )
+            except (httpx.HTTPError, OSError, ValueError) as exc:
+                checks.append(
+                    DoctorCheck("Network: FINN.no", "warn", f"Unreachable: {type(exc).__name__}")
                 )
     finally:
         _close_if_closable(client)

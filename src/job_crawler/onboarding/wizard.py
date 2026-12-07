@@ -47,6 +47,7 @@ from job_crawler.models.source import (
     BindeleddetSourceConfig,
     BoardTarget,
     BraveSearchConfig,
+    FinnSourceConfig,
     LinkedInStagingConfig,
     SourcesConfig,
 )
@@ -1522,13 +1523,18 @@ def _prompt_sources(
     style: Any | None,
 ) -> SourcesConfig:
     starter = default_sources_config()
-    bindeleddet_default = "NO" in set(all_countries)
+    norway_default = "NO" in set(all_countries)
 
     source_choices = [
         questionary.Choice(
             "Bindeleddet.no (Norway public API)",
             value="bindeleddet",
-            checked=bindeleddet_default,
+            checked=norway_default,
+        ),
+        questionary.Choice(
+            "FINN.no (Norway public job search)",
+            value="finn",
+            checked=norway_default,
         ),
         questionary.Choice(
             "Greenhouse ATS boards",
@@ -1595,6 +1601,13 @@ def _prompt_sources(
             enabled="bindeleddet" in enabled_sources,
             country=starter.bindeleddet.country,
         ),
+        finn=FinnSourceConfig(
+            enabled="finn" in enabled_sources,
+            country=starter.finn.country,
+            queries=starter.finn.queries,
+            max_queries_per_run=starter.finn.max_queries_per_run,
+            max_pages_per_query=starter.finn.max_pages_per_query,
+        ),
         greenhouse=ATSBoardsConfig(enabled=gh_enabled, boards=gh_boards),
         lever=ATSBoardsConfig(enabled=lever_enabled, boards=lever_boards),
         brave_search=BraveSearchConfig(
@@ -1633,11 +1646,19 @@ def _prompt_delivery_channel(
 
 def _build_non_interactive_sources(all_countries: Sequence[str]) -> SourcesConfig:
     starter = default_sources_config()
+    targets_norway = "NO" in set(all_countries)
     return SourcesConfig(
         version=starter.version,
         bindeleddet=BindeleddetSourceConfig(
-            enabled="NO" in set(all_countries),
+            enabled=targets_norway,
             country=starter.bindeleddet.country,
+        ),
+        finn=FinnSourceConfig(
+            enabled=targets_norway,
+            country=starter.finn.country,
+            queries=starter.finn.queries,
+            max_queries_per_run=starter.finn.max_queries_per_run,
+            max_pages_per_query=starter.finn.max_pages_per_query,
         ),
         greenhouse=starter.greenhouse,
         lever=starter.lever,

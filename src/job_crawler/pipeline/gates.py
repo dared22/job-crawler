@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from job_crawler.models.profile import CandidateProfile
 from job_crawler.models.source import SourceAttempt
@@ -34,6 +35,16 @@ SENIOR_LEVELS: frozenset[str] = frozenset(
 
 _PHD_REQUIRED_RE = re.compile(r"\b(ph\.?d|doctorate)\s+(is\s+)?required\b")
 _YEARS_TEXT_RE = re.compile(r"\b(\d+)\+?\s+years?\b")
+_DATE_ONLY_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+_FINN_TZ_NAME = "Europe/Oslo"
+
+
+def _is_finn_job(job: Mapping[str, Any]) -> bool:
+    for key in ("source", "source_id"):
+        if clean_text(job.get(key)).lower() == "finn":
+            return True
+    raw_url = clean_text(job.get("url"))
+    return bool(raw_url) and canonicalize_url(raw_url).startswith("https://finn.no/job/ad/")
 
 
 def _extract_source_fields(source: SourceAttempt | Mapping[str, Any]) -> tuple[str, str, str]:
@@ -66,9 +77,19 @@ def hard_gate(
     if job.get("open") is False or any(term in text for term in CLOSED_PHRASES):
         return "closed"
 
-    deadline = parse_datetime(job.get("deadline"))
-    if deadline and deadline.date() < now_utc.date():
-        return "deadline_passed"
+    raw_deadline = job.get("deadline")
+    deadline = parse_datetime(raw_deadline)
+    if deadline:
+        ref_date = now_utc.date()
+        if (
+            not legacy_mode
+            and isinstance(raw_deadline, str)
+            and _DATE_ONLY_RE.fullmatch(raw_deadline.strip())
+            and _is_finn_job(job)
+        ):
+            ref_date = now_utc.astimezone(ZoneInfo(_FINN_TZ_NAME)).date()
+        if deadline.date() < ref_date:
+            return "deadline_passed"
 
     gates = profile.hard_gates
     posted_at = parse_datetime(job.get("posted_at"))

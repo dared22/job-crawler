@@ -8,6 +8,7 @@ import re
 import socket
 import threading
 import time
+import unicodedata
 import zlib
 from collections.abc import Callable, Sequence
 from contextlib import nullcontext
@@ -60,6 +61,16 @@ CLOSED_POSTING_PHRASES: tuple[str, ...] = (
     "posting has expired",
     "this job has expired",
     "job has expired",
+)
+
+# Norwegian closure banners are matched at clause boundaries so active ads that say
+# "stillingen kan bli besatt før søknadsfristen er utløpt" are never falsely rejected.
+_NORWEGIAN_CLOSED_POSTING_RE = re.compile(
+    r"(?:^|[.!?:;\n]\s*)(?:beklager,\s*|obs:\s*)?(?:denne\s+)?"
+    r"(annonsen er utløpt|stillingsannonsen er utløpt|søknadsfristen er utløpt|"
+    r"fristen er utløpt|stillingen er besatt|denne annonsen er inaktiv)"
+    r"(?=$|[.!?:;,\n]|\s+(?:og\s+kan\s+ikke|for\s+denne))",
+    re.IGNORECASE,
 )
 
 AUTH_WALL_PHRASES: tuple[str, ...] = (
@@ -530,10 +541,17 @@ class _StructuredHTMLParser(HTMLParser):
       posting-scoped headings like <main><header><h1>Role Title</h1></header></main>.
     """
 
-    def __init__(self, *, skip_chrome: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        skip_chrome: bool = False,
+        collapse_inline_breaks: bool = False,
+    ) -> None:
         super().__init__(convert_charrefs=True)
         self._skip_chrome = skip_chrome
+        self._collapse_inline_breaks = collapse_inline_breaks
         self._content_depth = 0
+        self._pre_depth = 0
         self._skip_stack: list[str] = []
         self._parts: list[str] = []
 
@@ -552,7 +570,11 @@ class _StructuredHTMLParser(HTMLParser):
             if lower in _HTML_SITE_CHROME_TAGS and self._content_depth == 0:
                 self._skip_stack.append(lower)
                 return
-        if lower in _HTML_BLOCK_TAGS:
+        if lower == "pre":
+            self._pre_depth += 1
+        if lower == "br" and self._collapse_inline_breaks:
+            self._parts.append(" ")
+        elif lower in _HTML_BLOCK_TAGS:
             self._parts.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
@@ -563,28 +585,48 @@ class _StructuredHTMLParser(HTMLParser):
             return
         if lower in _HTML_CONTENT_SCOPE_TAGS and self._content_depth > 0:
             self._content_depth -= 1
-        if lower in _HTML_BLOCK_TAGS:
+        if lower == "pre" and self._pre_depth > 0:
+            self._pre_depth -= 1
+        if lower == "br" and self._collapse_inline_breaks:
+            self._parts.append(" ")
+        elif lower in _HTML_BLOCK_TAGS:
             self._parts.append("\n")
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         lower = tag.lower()
-        if not self._skip_stack and lower in _HTML_BLOCK_TAGS:
-            self._parts.append("\n")
+        if not self._skip_stack:
+            if lower == "br" and self._collapse_inline_breaks:
+                self._parts.append(" ")
+            elif lower in _HTML_BLOCK_TAGS:
+                self._parts.append("\n")
 
     def handle_data(self, data: str) -> None:
         if not self._skip_stack and data:
-            self._parts.append(data)
+            if self._collapse_inline_breaks and self._pre_depth == 0:
+                # For closure matching, collapse source-formatting newlines inside ordinary
+                # text nodes so only structural HTML blocks create clause boundaries.
+                self._parts.append(re.sub(r"[\r\n]+", " ", data))
+            else:
+                self._parts.append(data)
 
     def get_block_text(self) -> str:
         raw = "".join(self._parts)
-        lines = [re.sub(r"[ \t\r\f\v]+", " ", line).strip() for line in raw.splitlines()]
+        lines = [re.sub(r"\s+", " ", line).strip() for line in raw.splitlines()]
         return "\n".join(line for line in lines if line)
 
 
-def _html_to_block_text(raw_html: str, *, skip_chrome: bool = False) -> str:
+def _html_to_block_text(
+    raw_html: str,
+    *,
+    skip_chrome: bool = False,
+    collapse_inline_breaks: bool = False,
+) -> str:
     if not raw_html:
         return ""
-    parser = _StructuredHTMLParser(skip_chrome=skip_chrome)
+    parser = _StructuredHTMLParser(
+        skip_chrome=skip_chrome,
+        collapse_inline_breaks=collapse_inline_breaks,
+    )
     parser.feed(raw_html)
     parser.close()
     return parser.get_block_text()
@@ -603,6 +645,12 @@ def detect_closed_posting(text: str) -> str | None:
     for phrase in CLOSED_POSTING_PHRASES:
         if phrase in lowered:
             return phrase
+    normalized_lines = "\n".join(
+        re.sub(r"\s+", " ", line).strip() for line in text.splitlines()
+    ).strip()
+    no_match = _NORWEGIAN_CLOSED_POSTING_RE.search(normalized_lines)
+    if no_match is not None:
+        return no_match.group(1).lower()
     return None
 
 
@@ -749,10 +797,11 @@ def _extract_job_posting_schema(
 
 
 def _meaningful_title_tokens(title: str) -> list[str]:
-    raw_tokens = re.findall(r"[a-z0-9#+-]+", (title or "").lower())
+    normalized = unicodedata.normalize("NFC", title or "").lower()
+    raw_tokens = re.findall(r"(?:[^\W_]|[+#-])+", normalized)
     result: list[str] = []
     for token in raw_tokens:
-        if token in _TITLE_STOPWORDS:
+        if token in _TITLE_STOPWORDS or not any(ch.isalnum() for ch in token):
             continue
         if len(token) >= 3 or token in _SHORT_DOMAIN_TOKENS:
             if token not in result:
@@ -761,11 +810,12 @@ def _meaningful_title_tokens(title: str) -> list[str]:
 
 
 def _count_token_matches(tokens: list[str], lowered_text: str) -> int:
+    normalized_text = unicodedata.normalize("NFC", lowered_text)
     matched = 0
     for token in tokens:
         prefix = r"(?<!\w)" if token[0].isalnum() else ""
         suffix = r"(?!\w)" if token[-1].isalnum() else ""
-        if re.search(f"{prefix}{re.escape(token)}{suffix}", lowered_text) is not None:
+        if re.search(f"{prefix}{re.escape(token)}{suffix}", normalized_text) is not None:
             matched += 1
     return matched
 
@@ -1335,6 +1385,7 @@ def fetch_posting_page(
     structured_url: str | None = None
     main_text = ""
     main_block_text = ""
+    closure_block_text = ""
     block_text = ""
 
     try:
@@ -1346,11 +1397,12 @@ def fetch_posting_page(
         if mime == "text/plain":
             cleaned = re.sub(r"\s+", " ", raw_body).strip()
             block_text = "\n".join(
-                re.sub(r"[ \t\r\f\v]+", " ", line).strip()
+                re.sub(r"\s+", " ", line).strip()
                 for line in raw_body.splitlines()
                 if line.strip()
             )
             main_block_text = block_text
+            closure_block_text = block_text
             main_text = cleaned
         else:
             (
@@ -1363,6 +1415,11 @@ def fetch_posting_page(
             cleaned = html_to_text(raw_body)
             block_text = _html_to_block_text(raw_body, skip_chrome=False)
             main_block_text = _html_to_block_text(raw_body, skip_chrome=True)
+            closure_block_text = _html_to_block_text(
+                raw_body,
+                skip_chrome=True,
+                collapse_inline_breaks=True,
+            )
             main_text = re.sub(r"\s+", " ", main_block_text).strip()
     except Exception as exc:
         return FetchedPage(
@@ -1381,11 +1438,13 @@ def fetch_posting_page(
         block_text = block_text[:max_chars].rstrip()
     if max_chars > 0 and len(main_block_text) > max_chars:
         main_block_text = main_block_text[:max_chars].rstrip()
+    if max_chars > 0 and len(closure_block_text) > max_chars:
+        closure_block_text = closure_block_text[:max_chars].rstrip()
     if max_chars > 0 and len(main_text) > max_chars:
         main_text = main_text[:max_chars].rstrip()
 
     truncated = body_truncated or char_truncated
-    closed_phrase = detect_closed_posting(main_text)
+    closed_phrase = detect_closed_posting(closure_block_text)
     auth_reason = detect_auth_wall(main_text, final_url=current_url)
     return FetchedPage(
         url=url,

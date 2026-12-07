@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
@@ -184,6 +185,34 @@ def _build_discovery_transport() -> httpx.MockTransport:
         }
         for i in range(1, 5)
     ]
+    finn_payload = {
+        "queries": [
+            {
+                "state": {
+                    "data": {
+                        "docs": [
+                            {
+                                "ad_id": 479708992,
+                                "type": "job",
+                                "heading": "Graduate Machine Learning Engineer — Oslo",
+                                "job_title": "Graduate Machine Learning Engineer",
+                                "company_name": "Fjord AI AS",
+                                "location": "Oslo",
+                                "published": 1790330400000,
+                                "deadline": 1794787140000,
+                            }
+                        ]
+                    }
+                }
+            }
+        ]
+    }
+    finn_html = (
+        "<!doctype html><html><body>"
+        '<script type="application/json" data-react-query-state>'
+        + base64.b64encode(json.dumps(finn_payload).encode("utf-8")).decode("ascii")
+        + "</script></body></html>"
+    )
     brave_payload = {
         "web": {
             "results": [
@@ -208,6 +237,12 @@ def _build_discovery_transport() -> httpx.MockTransport:
             return httpx.Response(200, json=lever_jobs)
         if "apiv2.bindeleddet.no/jobs" in url:
             return httpx.Response(200, json=bindeleddet_jobs)
+        if "www.finn.no/job/search" in url:
+            return httpx.Response(
+                200,
+                text=finn_html,
+                headers={"content-type": "text/html; charset=utf-8"},
+            )
         if "api.search.brave.com/res/v1/web/search" in url:
             return httpx.Response(200, json=brave_payload)
         return httpx.Response(404, json={"error": "not found"})
@@ -226,11 +261,45 @@ def _build_extraction_transport() -> httpx.MockTransport:
         "</main></body></html>"
     )
 
+    finn_ad_html = (
+        "<html><head>"
+        '<script type="application/ld+json">'
+        + json.dumps(
+            {
+                "script:ld+json": {
+                    "@context": "https://schema.org",
+                    "@type": "JobPosting",
+                    "title": "Graduate Machine Learning Engineer",
+                    "hiringOrganization": {"@type": "Organization", "name": "Fjord AI AS"},
+                    "jobLocation": {
+                        "@type": "Place",
+                        "address": {"@type": "PostalAddress", "addressLocality": "Oslo", "addressCountry": "NO"},
+                    },
+                    "datePosted": "2026-09-25",
+                    "validThrough": "2026-11-15",
+                    "url": "https://finn.no/job/ad/479708992",
+                }
+            }
+        )
+        + "</script></head><body><main>"
+        "<h1>Graduate Machine Learning Engineer</h1>"
+        "<p>Location: Oslo, Norway</p>"
+        "<p>Join Fjord AI in Oslo building PyTorch time series forecasting "
+        "and applied machine learning systems in Python. Apply by 2026-11-15.</p>"
+        "</main></body></html>"
+    )
+
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.host == "careers.zurich-ai.example":
             return httpx.Response(
                 200,
                 text=html_page,
+                headers={"content-type": "text/html; charset=utf-8"},
+            )
+        if request.url.host in {"finn.no", "www.finn.no"} and "/job/ad/479708992" in request.url.path:
+            return httpx.Response(
+                200,
+                text=finn_ad_html,
                 headers={"content-type": "text/html; charset=utf-8"},
             )
         return httpx.Response(404, text="Not found")
@@ -290,6 +359,19 @@ def test_full_offline_standalone_e2e_flow(tmp_path: Path) -> None:
         url = str(request.url)
         if "/models" in url or "/getMe" in url or "bindeleddet.no" in url:
             return httpx.Response(200, json={"ok": True})
+        if "www.finn.no/job/search" in url:
+            empty_state = base64.b64encode(
+                json.dumps({"queries": [{"state": {"data": {"docs": []}}}]}).encode("utf-8")
+            ).decode("ascii")
+            return httpx.Response(
+                200,
+                text=(
+                    "<!doctype html><html><body>"
+                    f'<script type="application/json" data-react-query-state>{empty_state}</script>'
+                    "</body></html>"
+                ),
+                headers={"content-type": "text/html; charset=utf-8"},
+            )
         return httpx.Response(404)
 
     factories = RuntimeFactories(
@@ -334,6 +416,7 @@ def test_full_offline_standalone_e2e_flow(tmp_path: Path) -> None:
     assert profile.delivery.default_channel == "telegram"
     assert [t.id for t in profile.tracks] == ["ai_research", "ai_engineering", "quant_ml"]
     assert sources.greenhouse.enabled is True
+    assert sources.finn.enabled is True
     assert "sk-test-e2e-secret-999" not in (cfg_dir / "profile.yaml").read_text(encoding="utf-8")
 
     # 2. `run` with mocked Greenhouse/Lever/Bindeleddet/Brave/HTML/LLM/Telegram + mid-digest chunk failure
@@ -347,6 +430,7 @@ def test_full_offline_standalone_e2e_flow(tmp_path: Path) -> None:
     digest_text = (state_dir / "last_digest.txt").read_text(encoding="utf-8").strip()
     assert len(digest_text) > 4096
     assert "https://careers.zurich-ai.example/jobs/9001" in digest_text
+    assert "https://finn.no/job/ad/479708992" in digest_text
     assert len(telegram_sent_texts) == 1
 
     store = DeliveryStore(state_dir / "deliveries.json")
@@ -405,6 +489,7 @@ def test_full_offline_standalone_e2e_flow(tmp_path: Path) -> None:
     assert ANSI_RE.search(doctor_res.output) is None
     assert "Network: LLM" in doctor_res.output
     assert "Network: Telegram" in doctor_res.output
+    assert "Network: FINN.no" in doctor_res.output
     for raw_secret in env.values():
         if "secret" in raw_secret:
             assert raw_secret not in doctor_res.output

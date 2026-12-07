@@ -9,6 +9,14 @@ bindeleddet:
   enabled: true
   country: "NO"
 
+# Public Norwegian job board search (FINN.no).
+# Leave `queries` empty to derive bounded queries automatically from your profile tracks.
+finn:
+  enabled: true
+  country: "NO"
+  max_queries_per_run: 6
+  max_pages_per_query: 1
+
 # Greenhouse public job boards (`boards-api.greenhouse.io/v1/boards/{slug}/jobs`).
 greenhouse:
   enabled: true

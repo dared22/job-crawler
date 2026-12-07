@@ -794,6 +794,8 @@ def run_builtin_doctor_checks(
         enabled: list[str] = []
         if sources.bindeleddet.enabled:
             enabled.append("bindeleddet")
+        if sources.finn.enabled:
+            enabled.append("finn")
         if sources.greenhouse.enabled:
             enabled.append(f"greenhouse({len(sources.greenhouse.boards)})")
         if sources.lever.enabled:

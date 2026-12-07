@@ -61,6 +61,36 @@ class BindeleddetSourceConfig(BaseModel):
         return normalize_country_code(value, strict=True)
 
 
+class FinnSourceConfig(BaseModel):
+    """Configuration for the FINN.no public job search SSR adapter."""
+
+    model_config = ConfigDict(frozen=True)
+
+    enabled: bool = False
+    country: str = "NO"
+    queries: tuple[str, ...] = ()
+    max_queries_per_run: int = Field(default=6, ge=0, le=30)
+    max_pages_per_query: int = Field(default=1, ge=1, le=5)
+
+    @field_validator("country")
+    @classmethod
+    def _validate_country(cls, value: str) -> str:
+        return normalize_country_code(value, strict=True)
+
+    @field_validator("queries")
+    @classmethod
+    def _validate_queries(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in value:
+            text = raw.strip()
+            key = text.lower()
+            if text and key not in seen:
+                seen.add(key)
+                cleaned.append(text)
+        return tuple(cleaned)
+
+
 class ATSBoardsConfig(BaseModel):
     """Configuration for a multi-board ATS provider (Greenhouse or Lever)."""
 
@@ -97,6 +127,7 @@ class SourcesConfig(BaseModel):
 
     version: int = 1
     bindeleddet: BindeleddetSourceConfig = Field(default_factory=BindeleddetSourceConfig)
+    finn: FinnSourceConfig = Field(default_factory=FinnSourceConfig)
     greenhouse: ATSBoardsConfig = Field(default_factory=ATSBoardsConfig)
     lever: ATSBoardsConfig = Field(default_factory=ATSBoardsConfig)
     brave_search: BraveSearchConfig = Field(default_factory=BraveSearchConfig)
