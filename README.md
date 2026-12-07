@@ -4,6 +4,7 @@ Standalone, local-first early-career job discovery, verification, ranking, and d
 
 ## Features
 
+- **Full-screen interactive TUI (`uv run job-crawler`)**: Dark + hot-pink terminal app with quick command & job search bar, `Ctrl+P` fuzzy command palette, live discovery & job explorer, interactive Sources/Profile/Track editors, CV onboarding wizard, delivery recovery, doctor/API key settings, and cron/launchd generator — manage everything without memorizing CLI commands.
 - **CV onboarding (`job-crawler init`)**: Extracts text from `.pdf`, `.md`, or `.txt` CVs, displays an explicit pre-LLM privacy disclosure before sending any text, suggests tailored career tracks, and writes validated `profile.yaml` and `sources.yaml` outside the repository.
 - **Failure-isolated discovery (`job-crawler run`)**: Collects leads from Greenhouse, Lever, Bindeleddet, FINN.no, optional Brave Web Search, and optional Agent-Reach LinkedIn staging without a single failing source aborting a run.
 - **Bounded two-stage verification**: Deterministically pre-filters and caps shortlisted leads, verifies live posting pages, and extracts structured factual evidence with strict anti-hallucination prompts (`null` when missing).
@@ -44,6 +45,11 @@ Sample configurations are available in [docs/examples/profile.yaml](docs/example
 ## Usage
 
 ```bash
+# Launch the full-screen interactive terminal app (in any TTY, or via `tui`)
+uv run job-crawler
+uv run job-crawler tui
+
+# Or run individual CLI commands directly for scripts / automation:
 # 1. Onboard from your CV (interactive, or scripted with --non-interactive)
 uv run job-crawler init --cv path/to/cv.pdf
 uv run job-crawler init --cv path/to/cv.md --non-interactive --yes --accept-disclosure

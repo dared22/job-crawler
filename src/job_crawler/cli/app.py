@@ -56,7 +56,7 @@ _LAUNCHD_LABEL = "com.pashasjobagent.job-crawler"
 _MAX_LAUNCHD_CALENDAR_ENTRIES = 60
 
 _KNOWN_SUBCOMMANDS: frozenset[str] = frozenset(
-    {"init", "run", "deliver", "doctor", "schedule"}
+    {"init", "run", "deliver", "doctor", "schedule", "tui"}
 )
 _ROOT_VALUE_OPTIONS: frozenset[str] = frozenset({"--config-dir", "--state-dir"})
 _SUBCOMMAND_VALUE_OPTIONS: Mapping[str, frozenset[str]] = {
@@ -65,6 +65,7 @@ _SUBCOMMAND_VALUE_OPTIONS: Mapping[str, frozenset[str]] = {
     "deliver": _ROOT_VALUE_OPTIONS,
     "doctor": _ROOT_VALUE_OPTIONS,
     "schedule": _ROOT_VALUE_OPTIONS | {"--format", "--cron", "--log-file"},
+    "tui": _ROOT_VALUE_OPTIONS,
 }
 
 _PLAIN_HELP_MODE: ContextVar[bool] = ContextVar("job_crawler_plain_help_mode", default=False)
@@ -143,6 +144,7 @@ DoctorNetworkChecker = Callable[
     Sequence[DoctorCheck],
 ]
 ScheduleHandler = Callable[["CLIContext", ScheduleOptions], str]
+TUIHandler = Callable[["CLIContext"], None]
 
 
 @dataclass(frozen=True)
@@ -155,6 +157,7 @@ class CLIServices:
     doctor_handler: DoctorHandler | None = None
     doctor_network_checker: DoctorNetworkChecker | None = None
     schedule_handler: ScheduleHandler | None = None
+    tui_handler: TUIHandler | None = None
 
 
 @dataclass(frozen=True)
@@ -1414,7 +1417,7 @@ def create_app(
     cli = typer.Typer(
         name="job-crawler",
         help=f"{BRAND_NAME} — standalone early-career job discovery and verified digest CLI.",
-        no_args_is_help=True,
+        no_args_is_help=False,
         pretty_exceptions_enable=False,
         cls=group_cls,
     )
@@ -1479,7 +1482,20 @@ def create_app(
             typer.echo(f"{BRAND_NAME} {__version__}")
             raise typer.Exit()
 
-    @cli.callback()
+    def _launch_tui_app(cli_ctx: CLIContext) -> None:
+        if cli_ctx.services.tui_handler is not None:
+            cli_ctx.services.tui_handler(cli_ctx)
+            return
+        from job_crawler.tui.app import launch_tui
+
+        launch_tui(
+            paths=cli_ctx.paths,
+            services=cli_ctx.services,
+            env=cli_ctx.env,
+            home=cli_ctx.home,
+        )
+
+    @cli.callback(invoke_without_command=True)
     def _root(
         ctx: typer.Context,
         config_dir: Path | None = typer.Option(
@@ -1512,7 +1528,7 @@ def create_app(
             help="Show PashasJobAgent version and exit.",
         ),
     ) -> None:
-        """PashasJobAgent command group."""
+        """PashasJobAgent — launch the interactive TUI or run a CLI subcommand."""
         _ = version
         ctx.obj = _GlobalState(
             config_dir=config_dir,
@@ -1520,6 +1536,32 @@ def create_app(
             plain=plain,
             no_color=no_color,
         )
+        if ctx.invoked_subcommand is None:
+            cli_ctx = _resolve_context(ctx)
+            if cli_ctx.plain:
+                typer.echo(ctx.get_help())
+                raise typer.Exit(code=0)
+            _launch_tui_app(cli_ctx)
+
+    @cli.command("tui", cls=command_cls)
+    def tui_cmd(
+        ctx: typer.Context,
+        config_dir: Path | None = typer.Option(
+            None,
+            "--config-dir",
+            readable=False,
+            help="Override configuration directory (profile.yaml, sources.yaml).",
+        ),
+        state_dir: Path | None = typer.Option(
+            None,
+            "--state-dir",
+            readable=False,
+            help="Override runtime state directory (jobs.json, deliveries.json).",
+        ),
+    ) -> None:
+        """Launch the full-screen interactive PashasJobAgent terminal app."""
+        cli_ctx = _resolve_context(ctx, config_dir=config_dir, state_dir=state_dir)
+        _launch_tui_app(cli_ctx)
 
     @cli.command("init", cls=command_cls)
     def init_cmd(
@@ -2097,6 +2139,7 @@ __all__ = [
     "ScheduleFormat",
     "ScheduleHandler",
     "ScheduleOptions",
+    "TUIHandler",
     "app",
     "build_default_schedule_snippet",
     "configure_services",

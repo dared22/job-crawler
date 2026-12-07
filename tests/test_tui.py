@@ -1,0 +1,341 @@
+"""Headless Textual pilot tests for the PashasJobAgent TUI and CLI launcher."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import stat
+from pathlib import Path
+
+import pytest
+from textual.widgets import Button, ContentSwitcher, DataTable, Input, ListView, Static, Switch
+from typer.testing import CliRunner
+
+from job_crawler.cli.app import (
+    CLIContext,
+    CLIServices,
+    DeliverOptions,
+    RunOptions,
+    RunResult,
+    create_app,
+)
+from job_crawler.cli.components import DoctorCheck
+from job_crawler.config.defaults import default_sources_config, legacy_default_profile
+from job_crawler.config.loader import load_profile, load_sources, save_profile, save_sources
+from job_crawler.config.paths import resolve_paths
+from job_crawler.delivery.splitter import build_delivery_record
+from job_crawler.delivery.store import DeliveryStore
+from job_crawler.models.delivery import DeliveryResult
+from job_crawler.models.job import DigestArtifact, SelectedJob
+from job_crawler.models.source import SourceAttempt
+from job_crawler.tui.app import PashasJobAgentApp
+from job_crawler.tui.backend import TUIBackend
+from job_crawler.tui.theme import render_brand_logo
+
+
+def _make_sample_run_result(dry_run: bool = False) -> RunResult:
+    job = SelectedJob(
+        title="Graduate Machine Learning Engineer",
+        company="Fjord AI AS",
+        location="Oslo, Norway",
+        country="NO",
+        url="https://finn.no/job/ad/479708992",
+        source="finn",
+        lane="ai_engineering",
+        seniority="graduate",
+        score=88,
+        signals=("PyTorch", "Python", "time series"),
+        deadline="2026-11-20",
+        why="Strong PyTorch and time-series forecasting fit in Oslo.",
+    )
+    artifact = DigestArtifact(
+        generated_at="2026-10-15T10:00:00+00:00",
+        message="💼 JOB RADAR · 15 OCT\n1 fresh match\n\n🔗 https://finn.no/job/ad/479708992",
+        selected_urls=(job.url,),
+        selected_jobs=(job,),
+        sources=(
+            SourceAttempt(id="finn", country="NO", status="ok", fetched_count=12, new_count=1),
+        ),
+        warnings=(),
+    )
+    rec = build_delivery_record(
+        artifact.message,
+        delivery_id="deliv-001",
+        channel="telegram",
+        selected_urls=(job.url,),
+    )
+    return RunResult(
+        artifact=artifact,
+        dry_run=dry_run,
+        delivery_result=None
+        if dry_run
+        else DeliveryResult(
+            record=rec,
+            delivered=True,
+            sent_chunks=1,
+            failed_chunks=0,
+            total_chunks=1,
+        ),
+    )
+
+
+def _setup_workspace(tmp_path: Path) -> tuple[TUIBackend, list[RunOptions], list[DeliverOptions]]:
+    cfg_dir = tmp_path / "config"
+    state_dir = tmp_path / "state"
+    paths = resolve_paths(config_dir=cfg_dir, state_dir=state_dir, home=tmp_path)
+
+    save_profile(legacy_default_profile(), paths.profile_path)
+    save_sources(default_sources_config(), paths.sources_path)
+    paths.last_digest_path.parent.mkdir(parents=True, exist_ok=True)
+    paths.last_digest_path.write_text(
+        "💼 JOB RADAR · 15 OCT\n🔗 https://finn.no/job/ad/479708992\n",
+        encoding="utf-8",
+    )
+
+    store = DeliveryStore(paths.deliveries_path)
+    rec = build_delivery_record(
+        "💼 JOB RADAR · 15 OCT\n🔗 https://finn.no/job/ad/479708992",
+        delivery_id="deliv-existing",
+        channel="telegram",
+        selected_urls=("https://finn.no/job/ad/479708992",),
+    )
+    store.upsert(rec)
+
+    run_calls: list[RunOptions] = []
+    deliver_calls: list[DeliverOptions] = []
+
+    def fake_run(_ctx: CLIContext, opts: RunOptions) -> RunResult:
+        run_calls.append(opts)
+        return _make_sample_run_result(dry_run=opts.dry_run)
+
+    def fake_deliver(_ctx: CLIContext, opts: DeliverOptions) -> list[DeliveryResult]:
+        deliver_calls.append(opts)
+        return [
+            DeliveryResult(
+                record=rec,
+                delivered=True,
+                sent_chunks=1,
+                failed_chunks=0,
+                total_chunks=1,
+            )
+        ]
+
+    def fake_doctor_net(_ctx: CLIContext, _p: object, _s: object) -> list[DoctorCheck]:
+        return [
+            DoctorCheck("Network: FINN.no", "ok", "Job search reachable (HTTP 200)"),
+            DoctorCheck("Network: LLM", "ok", "Reachable (HTTP 200)"),
+        ]
+
+    services = CLIServices(
+        run_handler=fake_run,
+        deliver_handler=fake_deliver,
+        doctor_network_checker=fake_doctor_net,
+    )
+    backend = TUIBackend(
+        paths=paths,
+        services=services,
+        env={"OPENAI_API_KEY": "sk-test-tui", "OPENAI_MODEL": "gpt-4o-mini"},
+        home=tmp_path,
+    )
+    return backend, run_calls, deliver_calls
+
+
+def test_brand_logo_responsive_tiers() -> None:
+    wide = render_brand_logo(120).plain
+    medium = render_brand_logo(65).plain
+    compact = render_brand_logo(40).plain
+    assert "█" in wide
+    assert len(wide.splitlines()) == 5
+    assert "█" in medium
+    assert len(medium.splitlines()) > 5
+    assert "PashasJobAgent" in compact
+
+
+def test_tui_navigation_home_quick_bar_and_crawl_flow(tmp_path: Path) -> None:
+    backend, run_calls, deliver_calls = _setup_workspace(tmp_path)
+
+    async def _run() -> None:
+        app = PashasJobAgentApp(backend=backend)
+        async with app.run_test(size=(120, 38)) as pilot:
+            # Starts on Home with search bar focused
+            assert app.current_view == "home"
+            switcher = app.query_one("#main-switcher", ContentSwitcher)
+            assert switcher.current == "view-home"
+
+            # Typing "finn" in Home quick bar filters Sources action
+            search_input = app.query_one("#home-search-input", Input)
+            search_input.value = "finn"
+            await pilot.pause()
+            results = app.query_one("#home-results-list", ListView)
+            assert len(results.children) >= 1
+
+            # Submitting executes top matching command -> jumps to Sources view
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app.current_view == "sources"
+            assert switcher.current == "view-sources"
+
+            # Toggle FINN queries & save sources.yaml right from the TUI
+            app.query_one("#src-finn-queries", Input).value = "machine learning, pytorch"
+            app.query_one("#btn-sources-save", Button).press()
+            await pilot.pause()
+            reloaded_sources = load_sources(backend.paths.sources_path)
+            assert reloaded_sources.finn.enabled is True
+            assert reloaded_sources.finn.queries == ("machine learning", "pytorch")
+
+            # Launch a Dry Run crawl from Discover
+            app.switch_view("discover")
+            await pilot.pause()
+            app.query_one("#btn-run-dry", Button).press()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert len(run_calls) == 1
+            assert run_calls[0].dry_run is True
+            discover_table = app.query_one("#discover-table", DataTable)
+            assert discover_table.row_count == 1
+            detail_text = str(app.query_one("#discover-detail", Static).render())
+            assert "Graduate Machine Learning Engineer" in detail_text
+            assert "https://finn.no/job/ad/479708992" in detail_text
+
+            # Search the discovered job from the Home quick bar
+            app.switch_view("home")
+            await pilot.pause()
+            app.query_one("#home-search-input", Input).value = "Fjord"
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app.current_view == "discover"
+
+            # Edit Profile countries & save profile.yaml from the TUI
+            app.switch_view("profile")
+            await pilot.pause()
+            app.query_one("#prof-primary-countries", Input).value = "NO, NL, CH"
+            app.query_one("#btn-profile-save", Button).press()
+            await pilot.pause()
+            reloaded_profile = load_profile(backend.paths.profile_path)
+            assert reloaded_profile.geography.primary_countries == ("NO", "NL", "CH")
+
+            # Deliveries view retry
+            app.switch_view("deliveries")
+            await pilot.pause()
+            assert app.query_one("#deliveries-table", DataTable).row_count == 1
+            app.query_one("#btn-deliv-retry", Button).press()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert len(deliver_calls) == 1
+            assert deliver_calls[0].retry is True
+
+            # Doctor network checks + .env save (0o600 permissions)
+            app.switch_view("doctor")
+            await pilot.pause()
+            app.query_one("#btn-doc-network", Button).press()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert app.query_one("#doctor-table", DataTable).row_count >= 2
+
+            app.query_one("#env-openai-model", Input).value = "gpt-4.1-mini"
+            app.query_one("#env-tg-chat", Input).value = "123456789"
+            app.query_one("#btn-env-save", Button).press()
+            await pilot.pause()
+            env_file = backend.paths.config_env_path
+            assert env_file.exists()
+            mode = stat.S_IMODE(os.stat(env_file).st_mode)
+            assert mode == 0o600
+            env_content = env_file.read_text(encoding="utf-8")
+            assert "OPENAI_MODEL=gpt-4.1-mini" in env_content
+            assert "TELEGRAM_CHAT_ID=123456789" in env_content
+
+            # Schedule generator (cron & launchd)
+            app.switch_view("schedule")
+            await pilot.pause()
+            app.query_one("#btn-sched-launchd", Button).press()
+            await pilot.pause()
+            sched_txt = str(app.query_one("#sched-output", Static).render())
+            assert "com.pashasjobagent.job-crawler" in sched_txt
+
+    asyncio.run(_run())
+
+
+def test_bare_cli_launches_tui_in_tty_and_prints_help_in_plain_mode(tmp_path: Path) -> None:
+    runner = CliRunner()
+    launched: list[Path] = []
+
+    services = CLIServices(tui_handler=lambda ctx: launched.append(ctx.paths.config_dir))
+
+    # Interactive TTY with no args -> launches TUI
+    tty_app = create_app(services=services, env={}, home=tmp_path, is_tty=True)
+    res_tty = runner.invoke(tty_app, [])
+    assert res_tty.exit_code == 0, res_tty.output
+    assert len(launched) == 1
+
+    # Explicit `tui` subcommand also launches TUI
+    res_cmd = runner.invoke(tty_app, ["tui"])
+    assert res_cmd.exit_code == 0, res_cmd.output
+    assert len(launched) == 2
+
+    # Non-TTY / --plain with no args -> prints help instead of hanging on TUI
+    plain_app = create_app(services=services, env={}, home=tmp_path, is_tty=False)
+    res_plain = runner.invoke(plain_app, [])
+    assert res_plain.exit_code == 0
+    assert "Usage:" in res_plain.output
+    assert len(launched) == 2
+
+
+def test_tui_modals_and_keyboard_navigation(tmp_path: Path) -> None:
+    backend, _run_calls, _deliver_calls = _setup_workspace(tmp_path)
+    cv_file = tmp_path / "sample_cv.md"
+    cv_file.write_text("# Pasha\nMSc AI & ML student. PyTorch, Python, time series.\n", encoding="utf-8")
+
+    async def _run() -> None:
+        app = PashasJobAgentApp(backend=backend)
+        async with app.run_test(size=(120, 38)) as pilot:
+            # Tab on empty Home search bar cycles smoothly to Discover
+            await pilot.press("tab")
+            await pilot.pause()
+            assert app.current_view == "discover"
+
+            # Number key 3 jumps to Sources, add a Greenhouse board via BoardModal
+            await pilot.press("3")
+            await pilot.pause()
+            assert app.current_view == "sources"
+            before_gh = app.query_one("#src-gh-table", DataTable).row_count
+            app.query_one("#btn-gh-add", Button).press()
+            await pilot.pause()
+            app.screen.query_one("#board-slug", Input).value = "deepmindtest"
+            app.screen.query_one("#board-company", Input).value = "DeepMind Test"
+            app.screen.query_one("#board-country", Input).value = "UK"
+            app.screen.query_one("#board-save", Button).press()
+            await pilot.pause()
+            assert app.query_one("#src-gh-table", DataTable).row_count == before_gh + 1
+
+            # Number key 4 jumps to Profile, add a Track via TrackModal
+            app.switch_view("profile")
+            await pilot.pause()
+            before_tracks = app.query_one("#prof-tracks-table", DataTable).row_count
+            app.query_one("#btn-track-add", Button).press()
+            await pilot.pause()
+            app.screen.query_one("#track-name", Input).value = "Robotics ML"
+            app.screen.query_one("#track-title-kw", Input).value = "robotics engineer, autonomy"
+            app.screen.query_one("#track-queries", Input).value = "robotics ml intern"
+            app.screen.query_one("#track-save", Button).press()
+            await pilot.pause()
+            assert app.query_one("#prof-tracks-table", DataTable).row_count == before_tracks + 1
+
+            # Open CV Onboarding modal and preview privacy disclosure
+            app.query_one("#btn-cv-onboarding", Button).press()
+            await pilot.pause()
+            app.screen.query_one("#cv-path", Input).value = str(cv_file)
+            app.screen.query_one("#cv-preview", Button).press()
+            await pilot.pause()
+            disclosure_txt = str(app.screen.query_one("#cv-disclosure-box", Static).render())
+            assert "sample_cv.md" in disclosure_txt
+            assert app.screen.query_one("#cv-run", Button).disabled is False
+            app.screen.query_one("#cv-cancel", Button).press()
+            await pilot.pause()
+
+            # Escape from subview returns to Home
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app.current_view == "home"
+
+    asyncio.run(_run())
