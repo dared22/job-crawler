@@ -690,9 +690,11 @@ def _handle_doctor_network(
     checks: list[DoctorCheck] = []
     client = factories.network_http_client_factory()
     try:
-        if cli_ctx.secrets.has_openai:
+        if cli_ctx.secrets.has_llm:
             try:
-                effective_base = _resolve_effective_base_url(cli_ctx.secrets.openai_base_url)
+                effective_base = _resolve_effective_base_url(
+                    cli_ctx.secrets.effective_llm_base_url()
+                )
                 clean_base, basic_auth = _validate_and_split_base_url(effective_base)
             except Exception:
                 checks.append(
@@ -702,7 +704,7 @@ def _handle_doctor_network(
                 try:
                     req_kwargs: dict[str, Any] = {
                         "headers": {
-                            "Authorization": f"Bearer {cli_ctx.secrets.get_openai_api_key()}"
+                            "Authorization": f"Bearer {cli_ctx.secrets.effective_llm_api_key()}"
                         }
                     }
                     if basic_auth is not None:

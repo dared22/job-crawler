@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, SecretStr
@@ -12,6 +13,17 @@ from pydantic import BaseModel, ConfigDict, SecretStr
 from job_crawler.config.paths import AppPaths, expand_user_path, resolve_paths
 
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+
+
+def _is_openrouter_url(url: str | None) -> bool:
+    if not url:
+        return False
+    try:
+        host = (urlsplit(url.strip()).hostname or "").lower()
+    except ValueError:
+        return False
+    return host == "openrouter.ai" or host.endswith(".openrouter.ai")
 
 
 class SecretsConfig(BaseModel):
@@ -20,6 +32,7 @@ class SecretsConfig(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     openai_api_key: SecretStr | None = None
+    openrouter_api_key: SecretStr | None = None
     openai_base_url: str | None = None
     openai_model: str = DEFAULT_OPENAI_MODEL
     brave_api_key: SecretStr | None = None
@@ -31,6 +44,21 @@ class SecretsConfig(BaseModel):
         return self.openai_api_key is not None
 
     @property
+    def has_openrouter(self) -> bool:
+        return self.openrouter_api_key is not None
+
+    @property
+    def uses_openrouter(self) -> bool:
+        """Return True when the active model/base URL should route via OpenRouter."""
+        if self.openai_base_url:
+            return _is_openrouter_url(self.openai_base_url)
+        return "/" in (self.openai_model or "")
+
+    @property
+    def has_llm(self) -> bool:
+        return self.effective_llm_api_key() is not None
+
+    @property
     def has_brave(self) -> bool:
         return self.brave_api_key is not None
 
@@ -40,6 +68,41 @@ class SecretsConfig(BaseModel):
 
     def get_openai_api_key(self) -> str | None:
         return self.openai_api_key.get_secret_value() if self.openai_api_key else None
+
+    def get_openrouter_api_key(self) -> str | None:
+        return (
+            self.openrouter_api_key.get_secret_value()
+            if self.openrouter_api_key
+            else None
+        )
+
+    def effective_llm_base_url(self) -> str | None:
+        """Return the effective OpenAI-compatible base URL (or None for OpenAI default)."""
+        if self.openai_base_url:
+            return self.openai_base_url
+        if self.uses_openrouter:
+            return OPENROUTER_BASE_URL
+        return None
+
+    def effective_llm_api_key(self) -> str | None:
+        """Return the API key matching the active LLM provider (OpenRouter or OpenAI)."""
+        if self.uses_openrouter:
+            return self.get_openrouter_api_key() or self.get_openai_api_key()
+        return self.get_openai_api_key()
+
+    def effective_llm_provider(self) -> str:
+        """Return a short human-readable label for the active LLM provider."""
+        if self.uses_openrouter:
+            return "OpenRouter"
+        if self.openai_base_url:
+            try:
+                host = urlsplit(self.openai_base_url.strip()).hostname
+                if host:
+                    return host
+            except ValueError:
+                pass
+            return "Custom"
+        return "OpenAI"
 
     def get_brave_api_key(self) -> str | None:
         return self.brave_api_key.get_secret_value() if self.brave_api_key else None
@@ -128,6 +191,7 @@ def load_secrets(
 
     for key in (
         "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
         "OPENAI_BASE_URL",
         "OPENAI_MODEL",
         "BRAVE_API_KEY",
@@ -139,6 +203,7 @@ def load_secrets(
 
     return SecretsConfig(
         openai_api_key=_clean_secret(merged.get("OPENAI_API_KEY")),
+        openrouter_api_key=_clean_secret(merged.get("OPENROUTER_API_KEY")),
         openai_base_url=_clean_opt(merged.get("OPENAI_BASE_URL")),
         openai_model=_clean_opt(merged.get("OPENAI_MODEL")) or DEFAULT_OPENAI_MODEL,
         brave_api_key=_clean_secret(merged.get("BRAVE_API_KEY")),

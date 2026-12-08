@@ -261,6 +261,7 @@ def _redact_secrets(text: str, secrets: SecretsConfig) -> str:
     sensitive: list[str] = []
     for raw in (
         secrets.get_openai_api_key(),
+        secrets.get_openrouter_api_key(),
         secrets.get_brave_api_key(),
         secrets.get_telegram_bot_token(),
         secrets.telegram_chat_id,
@@ -872,22 +873,31 @@ def run_builtin_doctor_checks(
             )
         )
 
+    effective_base = secrets.effective_llm_base_url()
     endpoint_display, endpoint_error = _inspect_openai_endpoint(secrets.openai_base_url)
-    if secrets.has_openai:
-        endpoint_note = f", endpoint={endpoint_display}" if endpoint_display else ""
+    effective_display, _ = _inspect_openai_endpoint(effective_base)
+    if secrets.has_llm:
+        key_name = (
+            "OPENROUTER_API_KEY"
+            if secrets.uses_openrouter and secrets.has_openrouter
+            else "OPENAI_API_KEY"
+        )
+        display_ep = endpoint_display or effective_display
+        endpoint_note = f", endpoint={display_ep}" if display_ep else ""
         checks.append(
             DoctorCheck(
-                name="OPENAI_API_KEY",
+                name=key_name,
                 status="ok",
                 detail=f"Configured (model={secrets.openai_model}{endpoint_note}).",
             )
         )
     else:
+        key_name = "OPENROUTER_API_KEY" if secrets.uses_openrouter else "OPENAI_API_KEY"
         checks.append(
             DoctorCheck(
-                name="OPENAI_API_KEY",
+                name=key_name,
                 status="error",
-                detail="Missing — set OPENAI_API_KEY in .env or environment.",
+                detail=f"Missing — set {key_name} (or OPENAI_API_KEY) in .env or environment.",
             )
         )
 

@@ -65,7 +65,13 @@ from job_crawler.tui.backend import (
     open_url_in_browser,
     selected_job_to_entry,
 )
-from job_crawler.tui.modals import BoardModal, CVOnboardingModal, HelpModal, TrackModal
+from job_crawler.tui.modals import (
+    BoardModal,
+    CVOnboardingModal,
+    HelpModal,
+    ModelPickerModal,
+    TrackModal,
+)
 from job_crawler.tui.theme import (
     AMBER_WARNING,
     APP_CSS,
@@ -141,6 +147,7 @@ class PashasCommandProvider(Provider):
             ("Go to Doctor & Settings", "Run health checks and edit API keys (.env)", lambda: app.switch_view("doctor")),
             ("Go to Schedule Generator", "Generate cron or macOS launchd automation snippets", lambda: app.switch_view("schedule")),
             ("Open CV Onboarding Wizard", "Analyze a PDF/MD/TXT CV to generate tracks & sources", app.action_open_cv_onboarding),
+            ("Switch LLM Model (Chinese / OpenRouter / OpenAI)", "Pick DeepSeek, Qwen, Kimi, GLM, MiniMax, GPT & set OpenRouter key", app.action_open_model_picker),
             ("Run Doctor Network Checks", "Test live connectivity to LLM, Telegram, Bindeleddet, FINN.no", app.action_doctor_network),
             ("Retry Failed/Pending Deliveries", "Replay unsent digest chunks to Telegram", app.action_retry_deliveries),
             ("Send Latest Digest", "Deliver the most recent saved digest", app.action_send_latest_digest),
@@ -181,6 +188,7 @@ class PashasJobAgentApp(App[None]):
         Binding("6", "nav_6", "Doctor", show=False),
         Binding("7", "nav_7", "Schedule", show=False),
         Binding("r", "hotkey_run", "Run", show=False),
+        Binding("m", "hotkey_model", "Model", show=False),
         Binding("d", "hotkey_doctor", "Doctor", show=False),
         Binding("o", "open_selected_job", "Open URL", show=False),
         Binding("escape", "handle_escape", "Back", show=False),
@@ -247,6 +255,7 @@ class PashasJobAgentApp(App[None]):
             "[bold #F4F4F8]1–7[/] [#7C7F93]views[/]  "
             "[bold #F4F4F8]tab[/] [#7C7F93]next[/]  "
             "[bold #F4F4F8]ctrl+p[/] [#7C7F93]commands[/]  "
+            "[bold #F4F4F8]m[/] [#7C7F93]model[/]  "
             "[bold #F4F4F8]r[/] [#7C7F93]run[/]  "
             "[bold #F4F4F8]?[/] [#7C7F93]help[/]  "
             "[bold #F4F4F8]ctrl+q[/] [#7C7F93]quit[/]",
@@ -266,6 +275,7 @@ class PashasJobAgentApp(App[None]):
                 yield Static(
                     "[bold #F4F4F8]tab[/] [#7C7F93]views[/]   "
                     "[bold #F4F4F8]ctrl+p[/] [#7C7F93]commands[/]   "
+                    "[bold #F4F4F8]m[/] [#7C7F93]model[/]   "
                     "[bold #F4F4F8]r[/] [#7C7F93]run crawl[/]   "
                     "[bold #F4F4F8]?[/] [#7C7F93]help[/]",
                     id="home-hints",
@@ -495,6 +505,7 @@ class PashasJobAgentApp(App[None]):
             with Horizontal(classes="view-header"):
                 yield Static("◆ Doctor & API Settings (.env)", classes="view-title")
                 with Horizontal(classes="toolbar"):
+                    yield Button("⚡ Switch Model", id="btn-switch-model")
                     yield Button("✓ Run Local Checks", id="btn-doc-local")
                     yield Button("🌐 Check Network", id="btn-doc-network", variant="primary")
 
@@ -524,6 +535,14 @@ class PashasJobAgentApp(App[None]):
                             placeholder="Leave blank to keep existing key",
                             password=True,
                             id="env-openai-key",
+                            classes="field-input",
+                        )
+                    with Horizontal(classes="field-row"):
+                        yield Static("OPENROUTER_API_KEY", classes="field-label")
+                        yield Input(
+                            placeholder="sk-or-v1-... (DeepSeek, Qwen, Kimi, GLM)",
+                            password=True,
+                            id="env-openrouter-key",
                             classes="field-input",
                         )
                     with Horizontal(classes="field-row"):
@@ -636,6 +655,8 @@ class PashasJobAgentApp(App[None]):
     def _render_home_meta_bar(self) -> str:
         snap = self.snapshot
         model = snap.secrets.openai_model or "gpt-4o-mini"
+        provider = snap.secrets.effective_llm_provider()
+        key_warn = "" if snap.secrets.has_llm else f"  ·  [{CORAL_ERROR}]No {provider} key[/]"
         channel = (
             snap.profile.delivery.default_channel.title()
             if snap.profile is not None
@@ -649,9 +670,9 @@ class PashasJobAgentApp(App[None]):
         )
         return (
             f"[bold {PINK_PRIMARY}]Discover[/]  ·  "
-            f"[{CYAN_ACCENT}]{model}[/] [{FG_MUTED}]OpenAI[/]  ·  "
+            f"[{CYAN_ACCENT}]{model}[/] [{FG_MUTED}]{provider}[/]  ·  "
             f"[{AMBER_WARNING}]{channel}[/]  ·  "
-            f"[{MINT_SUCCESS}]{sources_summary}[/]"
+            f"[{MINT_SUCCESS}]{sources_summary}[/]{key_warn}"
         )
 
     def _render_home_quick_stats(self) -> str:
@@ -788,6 +809,10 @@ class PashasJobAgentApp(App[None]):
         if not self._is_typing_in_input():
             self.action_start_run()
 
+    def action_hotkey_model(self) -> None:
+        if not self._is_typing_in_input():
+            self.action_open_model_picker()
+
     def action_hotkey_doctor(self) -> None:
         if not self._is_typing_in_input():
             self.switch_view("doctor")
@@ -830,6 +855,13 @@ class PashasJobAgentApp(App[None]):
                 "◎ Run Dry-Run Preview",
                 "Run full discovery & scoring without touching ledger or sending Telegram",
                 "dry preview test simulate crawl",
+            ),
+            _HomeSuggestion(
+                "action",
+                "model",
+                "◈ Switch LLM Model (DeepSeek, Qwen, Kimi, GLM, OpenAI)",
+                "Pick Chinese / OpenRouter / OpenAI models & configure OPENROUTER_API_KEY",
+                "model switch llm openrouter deepseek qwen kimi glm minimax china gpt claude gemini",
             ),
             _HomeSuggestion(
                 "action",
@@ -979,6 +1011,8 @@ class PashasJobAgentApp(App[None]):
             self.action_start_dry_run()
         elif key == "cv":
             self.action_open_cv_onboarding()
+        elif key == "model":
+            self.action_open_model_picker()
         elif key in VIEW_ORDER:
             self.switch_view(cast(ViewId, key))
 
@@ -1045,6 +1079,8 @@ class PashasJobAgentApp(App[None]):
         elif bid == "btn-doc-local":
             self._run_local_doctor_sync()
             self.notify("Local health checks completed")
+        elif bid == "btn-switch-model":
+            self.action_open_model_picker()
         elif bid == "btn-doc-network":
             self.action_doctor_network()
         elif bid == "btn-env-save":
@@ -1577,6 +1613,10 @@ class PashasJobAgentApp(App[None]):
         self.query_one("#env-openai-key", Input).placeholder = (
             "Configured (leave blank to keep)" if sec.has_openai else "sk-..."
         )
+        self.query_one("#env-openrouter-key", Input).value = ""
+        self.query_one("#env-openrouter-key", Input).placeholder = (
+            "Configured (leave blank to keep)" if sec.has_openrouter else "sk-or-v1-..."
+        )
         self.query_one("#env-tg-token", Input).value = ""
         self.query_one("#env-tg-token", Input).placeholder = (
             "Configured (leave blank to keep)" if sec.telegram_bot_token else "123456:ABC..."
@@ -1622,6 +1662,9 @@ class PashasJobAgentApp(App[None]):
         openai_key = self.query_one("#env-openai-key", Input).value.strip()
         if openai_key:
             updates["OPENAI_API_KEY"] = openai_key
+        openrouter_key = self.query_one("#env-openrouter-key", Input).value.strip()
+        if openrouter_key:
+            updates["OPENROUTER_API_KEY"] = openrouter_key
         tg_token = self.query_one("#env-tg-token", Input).value.strip()
         if tg_token:
             updates["TELEGRAM_BOT_TOKEN"] = tg_token
@@ -1637,6 +1680,16 @@ class PashasJobAgentApp(App[None]):
         self._refresh_all_views()
         self.set_status_pill("Saved .env", level="ok")
         self.notify(f"Updated {saved} (0o600)")
+
+    def action_open_model_picker(self) -> None:
+        def _on_selected(model_id: str | None) -> None:
+            if model_id:
+                self._refresh_all_views()
+                provider = self.snapshot.secrets.effective_llm_provider()
+                self.set_status_pill(f"Model: {model_id}", level="ok")
+                self.notify(f"Switched to {model_id} ({provider})")
+
+        self.push_screen(ModelPickerModal(self.backend), _on_selected)
 
     # ------------------------------------------------------------------
     # Schedule Generator

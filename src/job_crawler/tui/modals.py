@@ -9,13 +9,13 @@ from typing import Literal, cast
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, Input, Select, Static, Switch
+from textual.widgets import Button, DataTable, Input, Select, Static, Switch
 
 from job_crawler.models.delivery import DeliveryChannelType
 from job_crawler.models.profile import TrackConfig, normalize_country_code
 from job_crawler.models.source import BoardTarget
-from job_crawler.tui.backend import TUIBackend
-from job_crawler.tui.theme import BG_SURFACE, PINK_PRIMARY
+from job_crawler.tui.backend import MODEL_PRESETS, ModelPreset, TUIBackend
+from job_crawler.tui.theme import CYAN_ACCENT, MINT_SUCCESS, PINK_PRIMARY
 
 _SLUG_CLEAN_RE = re.compile(r"[^a-z0-9_]+")
 
@@ -412,6 +412,172 @@ class CVOnboardingModal(ModalScreen[bool]):
             self.query_one("#cv-preview", Button).disabled = False
 
 
+class ModelPickerModal(ModalScreen[str | None]):
+    """Interactive LLM model & OpenRouter API key switcher modal."""
+
+    BINDINGS = [("escape", "cancel", "Cancel")]
+
+    def __init__(self, backend: TUIBackend) -> None:
+        super().__init__()
+        self.backend = backend
+        self._filtered: list[ModelPreset] = list(MODEL_PRESETS)
+
+    def compose(self) -> ComposeResult:
+        snap = self.backend.load_snapshot()
+        sec = snap.secrets
+        provider = sec.effective_llm_provider()
+        or_placeholder = (
+            "Configured (leave blank to keep)" if sec.has_openrouter else "sk-or-v1-..."
+        )
+        with VerticalScroll(classes="modal-dialog"):
+            yield Static("◆ Switch LLM Model & Provider", classes="modal-title")
+            yield Static(
+                f"[#7C7F93]Active:[/] [bold {CYAN_ACCENT}]{sec.openai_model}[/] "
+                f"[#7C7F93]via[/] [bold {PINK_PRIMARY}]{provider}[/]  ·  "
+                f"[#7C7F93]OpenRouter key:[/] "
+                + (
+                    f"[{MINT_SUCCESS}]configured[/]"
+                    if sec.has_openrouter
+                    else "[#FBBF24]not set[/]"
+                ),
+                id="model-current-info",
+            )
+            with Horizontal(classes="field-row"):
+                yield Static("Filter Presets", classes="field-label")
+                yield Input(
+                    placeholder="Type china, deepseek, qwen, kimi, glm, minimax, openai...",
+                    id="model-filter",
+                    classes="field-input",
+                )
+            yield DataTable(id="model-picker-table", cursor_type="row")
+            with Horizontal(classes="field-row"):
+                yield Static("Model ID *", classes="field-label")
+                yield Input(
+                    value=sec.openai_model,
+                    placeholder="e.g. deepseek/deepseek-chat-v3-0324 or gpt-4.1-mini",
+                    id="model-custom-id",
+                    classes="field-input",
+                )
+            with Horizontal(classes="field-row"):
+                yield Static("Provider", classes="field-label")
+                yield Select(
+                    [
+                        ("Auto (OpenRouter if '/' in ID)", "auto"),
+                        ("OpenRouter (openrouter.ai)", "openrouter"),
+                        ("OpenAI Direct (api.openai.com)", "openai"),
+                    ],
+                    value="openrouter" if sec.uses_openrouter else "auto",
+                    allow_blank=False,
+                    id="model-provider",
+                )
+            with Horizontal(classes="field-row"):
+                yield Static("OPENROUTER_API_KEY", classes="field-label")
+                yield Input(
+                    placeholder=or_placeholder,
+                    password=True,
+                    id="model-openrouter-key",
+                    classes="field-input",
+                )
+            yield Static("", id="model-error")
+            with Horizontal(classes="modal-actions"):
+                yield Button("Cancel", id="model-cancel")
+                yield Button("Apply & Save to .env", id="model-save", variant="primary")
+
+    def on_mount(self) -> None:
+        table = self.query_one("#model-picker-table", DataTable)
+        table.add_columns("Model ID", "Name", "Provider", "Origin", "Notes")
+        self._populate_table("")
+        self.query_one("#model-filter", Input).focus()
+
+    def _populate_table(self, query: str) -> None:
+        cleaned = query.strip().lower()
+        tokens = cleaned.split() if cleaned else []
+        filtered: list[ModelPreset] = []
+        for preset in MODEL_PRESETS:
+            hay = (
+                f"{preset.model_id} {preset.name} {preset.provider} "
+                f"{preset.origin} {preset.notes}"
+            ).lower()
+            if all(tok in hay for tok in tokens):
+                filtered.append(preset)
+        self._filtered = filtered
+
+        table = self.query_one("#model-picker-table", DataTable)
+        table.clear()
+        for idx, preset in enumerate(filtered):
+            table.add_row(
+                preset.model_id,
+                preset.name,
+                preset.provider,
+                preset.origin,
+                preset.notes,
+                key=str(idx),
+            )
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id == "model-filter":
+            self._populate_table(event.value)
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if event.data_table.id != "model-picker-table":
+            return
+        if event.cursor_row is not None and 0 <= event.cursor_row < len(self._filtered):
+            preset = self._filtered[event.cursor_row]
+            self.query_one("#model-custom-id", Input).value = preset.model_id
+            self.query_one("#model-provider", Select).value = (
+                "openrouter" if preset.provider == "OpenRouter" else "openai"
+            )
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        if event.data_table.id != "model-picker-table":
+            return
+        if event.cursor_row is not None and 0 <= event.cursor_row < len(self._filtered):
+            preset = self._filtered[event.cursor_row]
+            self.query_one("#model-custom-id", Input).value = preset.model_id
+            self.query_one("#model-provider", Select).value = (
+                "openrouter" if preset.provider == "OpenRouter" else "openai"
+            )
+            self._apply()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "model-cancel":
+            self.dismiss(None)
+        elif event.button.id == "model-save":
+            self._apply()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id == "model-filter":
+            if self._filtered:
+                preset = self._filtered[0]
+                self.query_one("#model-custom-id", Input).value = preset.model_id
+                self.query_one("#model-provider", Select).value = (
+                    "openrouter" if preset.provider == "OpenRouter" else "openai"
+                )
+            self.query_one("#model-picker-table", DataTable).focus()
+            return
+        self._apply()
+
+    def _apply(self) -> None:
+        model_id = self.query_one("#model-custom-id", Input).value.strip()
+        provider_val = self.query_one("#model-provider", Select).value
+        provider_mode = str(provider_val) if provider_val in {"auto", "openrouter", "openai"} else "auto"
+        or_key = self.query_one("#model-openrouter-key", Input).value.strip() or None
+        err = self.query_one("#model-error", Static)
+        try:
+            self.backend.apply_model_selection(
+                model_id,
+                provider_mode=provider_mode,
+                openrouter_api_key=or_key,
+            )
+        except Exception as exc:
+            err.update(f"[#FB7185]Could not save model settings: {exc}[/]")
+            return
+        self.dismiss(model_id)
+
+
 class HelpModal(ModalScreen[None]):
     """Quick keyboard shortcuts & navigation overlay."""
 
@@ -427,6 +593,7 @@ class HelpModal(ModalScreen[None]):
                 "  [bold #38BDF8]1–7[/]          Jump directly: 1 Home · 2 Discover · 3 Sources · "
                 "4 Profile · 5 Deliveries · 6 Doctor · 7 Schedule\n"
                 "  [bold #38BDF8]/[/]            Focus Home quick command / job search bar\n"
+                "  [bold #38BDF8]m[/]            Switch LLM model (DeepSeek, Qwen, Kimi, GLM, OpenAI) & OpenRouter key\n"
                 "  [bold #38BDF8]r[/]            Quick-start a discovery crawl\n"
                 "  [bold #38BDF8]d[/]            Open Doctor & Settings\n"
                 "  [bold #38BDF8]?[/]            Toggle this help overlay\n"

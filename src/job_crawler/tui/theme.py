@@ -606,13 +606,18 @@ ModalScreen {{
 }}
 
 .modal-dialog {{
-    width: 78;
-    max-width: 92%;
-    max-height: 88%;
+    width: 84;
+    max-width: 94%;
+    max-height: 90%;
     background: {BG_SURFACE};
     border: solid {PINK_PRIMARY};
     border-left: tall {PINK_PRIMARY};
     padding: 1 2;
+}}
+
+#model-picker-table {{
+    height: 12;
+    margin-bottom: 1;
 }}
 
 .modal-title {{

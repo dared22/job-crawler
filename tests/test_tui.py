@@ -8,7 +8,7 @@ import stat
 from pathlib import Path
 
 import pytest
-from textual.widgets import Button, ContentSwitcher, DataTable, Input, ListView, Static, Switch
+from textual.widgets import Button, ContentSwitcher, DataTable, Input, ListView, Select, Static, Switch
 from typer.testing import CliRunner
 
 from job_crawler.cli.app import (
@@ -337,5 +337,89 @@ def test_tui_modals_and_keyboard_navigation(tmp_path: Path) -> None:
             await pilot.press("escape")
             await pilot.pause()
             assert app.current_view == "home"
+
+    asyncio.run(_run())
+
+
+def test_tui_model_switcher_chinese_models_and_openrouter_key(tmp_path: Path) -> None:
+    from job_crawler.cli.app import _redact_secrets
+    from job_crawler.config.secrets import OPENROUTER_BASE_URL, load_secrets
+    from job_crawler.llm import OpenAICompatClient
+
+    backend, _run_calls, _deliver_calls = _setup_workspace(tmp_path)
+
+    async def _run() -> None:
+        app = PashasJobAgentApp(backend=backend)
+        async with app.run_test(size=(120, 38)) as pilot:
+            # Typing "deepseek" in Home quick bar surfaces the Model Switcher
+            app.query_one("#home-search-input", Input).value = "deepseek"
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+
+            # ModelPickerModal is now open; filter to Chinese models and pick DeepSeek V3
+            app.screen.query_one("#model-filter", Input).value = "china"
+            await pilot.pause()
+            table = app.screen.query_one("#model-picker-table", DataTable)
+            assert table.row_count >= 5  # DeepSeek V3/R1, Qwen3/2.5, Kimi K2, GLM-4.5, MiniMax M1
+
+            app.screen.query_one("#model-custom-id", Input).value = "deepseek/deepseek-chat-v3-0324"
+            app.screen.query_one("#model-openrouter-key", Input).value = "sk-or-v1-secret-test-123"
+            app.screen.query_one("#model-save", Button).press()
+            await pilot.pause()
+
+            # Home meta bar reflects active Chinese model + OpenRouter provider
+            meta_txt = str(app.query_one("#home-meta-bar", Static).render())
+            assert "deepseek/deepseek-chat-v3-0324" in meta_txt
+            assert "OpenRouter" in meta_txt
+
+            # Persisted in .env with 0o600 permissions
+            env_file = backend.paths.config_env_path
+            assert stat.S_IMODE(os.stat(env_file).st_mode) == 0o600
+            loaded = load_secrets(paths=backend.paths, env={}, home=tmp_path)
+            assert loaded.openai_model == "deepseek/deepseek-chat-v3-0324"
+            assert loaded.uses_openrouter is True
+            assert loaded.effective_llm_base_url() == OPENROUTER_BASE_URL
+            assert loaded.effective_llm_api_key() == "sk-or-v1-secret-test-123"
+            assert "sk-or-v1-secret-test-123" not in _redact_secrets(
+                "leak sk-or-v1-secret-test-123 here", loaded
+            )
+
+            # OpenAICompatClient.from_secrets routes cleanly to OpenRouter with the OpenRouter key
+            client = OpenAICompatClient.from_secrets(loaded)
+            try:
+                assert client.model == "deepseek/deepseek-chat-v3-0324"
+                assert "openrouter.ai" in client.base_url
+            finally:
+                client.close()
+
+            # Doctor & Settings shows OpenRouter key configured without leaking raw secret
+            app.switch_view("doctor")
+            await pilot.pause()
+            or_input = app.query_one("#env-openrouter-key", Input)
+            assert or_input.value == ""
+            assert "Configured" in or_input.placeholder
+
+            # Switch to Qwen via `m` hotkey (when not typing in an input)
+            app.query_one("#doctor-table", DataTable).focus()
+            await pilot.press("m")
+            await pilot.pause()
+            app.screen.query_one("#model-custom-id", Input).value = "qwen/qwen3-235b-a22b"
+            app.screen.query_one("#model-save", Button).press()
+            await pilot.pause()
+            assert app.snapshot.secrets.openai_model == "qwen/qwen3-235b-a22b"
+            assert app.snapshot.secrets.uses_openrouter is True
+
+            # Switch back to direct OpenAI model -> clears OpenRouter base URL
+            app.action_open_model_picker()
+            await pilot.pause()
+            app.screen.query_one("#model-custom-id", Input).value = "gpt-4.1-mini"
+            app.screen.query_one("#model-provider", Select).value = "openai"
+            app.screen.query_one("#model-save", Button).press()
+            await pilot.pause()
+            reloaded_openai = load_secrets(paths=backend.paths, env={}, home=tmp_path)
+            assert reloaded_openai.openai_model == "gpt-4.1-mini"
+            assert reloaded_openai.openai_base_url is None
+            assert reloaded_openai.uses_openrouter is False
 
     asyncio.run(_run())

@@ -639,8 +639,8 @@ class OpenAICompatClient:
     ) -> OpenAICompatClient:
         """Construct a client from ``SecretsConfig``, unwrapping the key at creation time."""
         return cls(
-            api_key=secrets.get_openai_api_key(),
-            base_url=secrets.openai_base_url or DEFAULT_OPENAI_BASE_URL,
+            api_key=secrets.effective_llm_api_key(),
+            base_url=secrets.effective_llm_base_url() or DEFAULT_OPENAI_BASE_URL,
             model=secrets.openai_model,
             timeout=timeout,
             max_retries=max_retries,

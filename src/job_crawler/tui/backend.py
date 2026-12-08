@@ -31,7 +31,7 @@ from job_crawler.cli.theme import build_console
 from job_crawler.config.defaults import default_sources_config, legacy_default_profile
 from job_crawler.config.loader import ConfigError, load_profile, load_sources, save_profile, save_sources
 from job_crawler.config.paths import AppPaths, resolve_paths
-from job_crawler.config.secrets import SecretsConfig, load_secrets
+from job_crawler.config.secrets import OPENROUTER_BASE_URL, SecretsConfig, load_secrets
 from job_crawler.delivery.store import DeliveryStore
 from job_crawler.llm import OpenAICompatClient
 from job_crawler.models.delivery import DeliveryChannelType, DeliveryRecord, DeliveryResult
@@ -48,6 +48,107 @@ from job_crawler.pipeline.ledger import load_ledger
 
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _SAFE_URL_RE = re.compile(r"^https?://", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class ModelPreset:
+    """Selectable LLM preset shown in the TUI model switcher."""
+
+    model_id: str
+    name: str
+    provider: str  # "OpenRouter" or "OpenAI"
+    origin: str    # e.g. "China", "US", "Global"
+    notes: str
+
+
+MODEL_PRESETS: tuple[ModelPreset, ...] = (
+    # Chinese models via OpenRouter
+    ModelPreset(
+        "deepseek/deepseek-chat-v3-0324",
+        "DeepSeek V3",
+        "OpenRouter",
+        "China",
+        "Fast, strong JSON extraction, very low cost",
+    ),
+    ModelPreset(
+        "deepseek/deepseek-r1",
+        "DeepSeek R1",
+        "OpenRouter",
+        "China",
+        "Deep reasoning model via OpenRouter",
+    ),
+    ModelPreset(
+        "qwen/qwen3-235b-a22b",
+        "Qwen3 235B A22B",
+        "OpenRouter",
+        "China",
+        "Alibaba flagship MoE model",
+    ),
+    ModelPreset(
+        "qwen/qwen-2.5-72b-instruct",
+        "Qwen 2.5 72B Instruct",
+        "OpenRouter",
+        "China",
+        "Reliable multilingual & Norwegian extraction",
+    ),
+    ModelPreset(
+        "moonshotai/kimi-k2",
+        "Kimi K2",
+        "OpenRouter",
+        "China",
+        "Moonshot AI flagship agentic model",
+    ),
+    ModelPreset(
+        "z-ai/glm-4.5",
+        "GLM-4.5",
+        "OpenRouter",
+        "China",
+        "Zhipu AI flagship model",
+    ),
+    ModelPreset(
+        "minimax/minimax-m1",
+        "MiniMax M1",
+        "OpenRouter",
+        "China",
+        "Long-context reasoning model",
+    ),
+    # OpenAI Direct & Global models
+    ModelPreset(
+        "gpt-4o-mini",
+        "GPT-4o mini",
+        "OpenAI",
+        "US",
+        "Fast OpenAI default",
+    ),
+    ModelPreset(
+        "gpt-4.1-mini",
+        "GPT-4.1 mini",
+        "OpenAI",
+        "US",
+        "Crisp structured output via OpenAI",
+    ),
+    ModelPreset(
+        "gpt-4.1",
+        "GPT-4.1",
+        "OpenAI",
+        "US",
+        "Flagship OpenAI accuracy",
+    ),
+    ModelPreset(
+        "anthropic/claude-sonnet-4",
+        "Claude Sonnet 4",
+        "OpenRouter",
+        "US",
+        "High nuance & CV analysis via OpenRouter",
+    ),
+    ModelPreset(
+        "google/gemini-2.5-flash",
+        "Gemini 2.5 Flash",
+        "OpenRouter",
+        "US",
+        "Very fast & affordable via OpenRouter",
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -159,25 +260,36 @@ class TUIBackend:
         self.home = home
         self.paths = paths or resolve_paths(env=env, home=home)
         self.services = services if services is not None else get_default_services()
+        self._session_env_updates: dict[str, str] = {}
+
+    def _effective_env(self) -> Mapping[str, str]:
+        base = dict(os.environ if self.env is None else self.env)
+        for key, val in self._session_env_updates.items():
+            if val:
+                base[key] = val
+            else:
+                base.pop(key, None)
+        return base
 
     def build_cli_context(self) -> CLIContext:
         """Create a plain-mode CLIContext for invoking existing service handlers cleanly."""
-        secrets = load_secrets(paths=self.paths, env=self.env, home=self.home)
+        eff_env = self._effective_env()
+        secrets = load_secrets(paths=self.paths, env=eff_env, home=self.home)
         return CLIContext(
             paths=self.paths,
             secrets=secrets,
             plain=True,
             no_color=True,
-            console=build_console(plain=True, is_tty=False, env=self.env),
-            err_console=build_console(plain=True, is_tty=False, env=self.env, stderr=True),
+            console=build_console(plain=True, is_tty=False, env=eff_env),
+            err_console=build_console(plain=True, is_tty=False, env=eff_env, stderr=True),
             services=self.services,
-            env=self.env,
+            env=eff_env,
             home=self.home,
         )
 
     def load_snapshot(self) -> TUIStateSnapshot:
         """Load current profile, sources, secrets, ledger history, deliveries, and digest."""
-        secrets = load_secrets(paths=self.paths, env=self.env, home=self.home)
+        secrets = load_secrets(paths=self.paths, env=self._effective_env(), home=self.home)
 
         profile: CandidateProfile | None = None
         profile_error: str | None = None
@@ -273,11 +385,11 @@ class TUIBackend:
 
     def prepare_cv_disclosure(self, cv_path: Path) -> tuple[str, PrivacyDisclosure]:
         """Extract text from a CV file and build its pre-LLM privacy disclosure."""
-        secrets = load_secrets(paths=self.paths, env=self.env, home=self.home)
+        secrets = load_secrets(paths=self.paths, env=self._effective_env(), home=self.home)
         cv_text = extract_cv_text(cv_path)
         original_len = len(cv_text)
         sent_len = min(original_len, MAX_CV_PROMPT_CHARS)
-        endpoint = secrets.openai_base_url or "https://api.openai.com/v1"
+        endpoint = secrets.effective_llm_base_url() or "https://api.openai.com/v1"
         disclosure = PrivacyDisclosure(
             cv_filename=cv_path.name,
             char_count=sent_len,
@@ -318,9 +430,10 @@ class TUIBackend:
             return init_res.profile, init_res.sources
 
         secrets = cli_ctx.secrets
-        if not secrets.has_openai:
+        if not secrets.has_llm:
             raise RuntimeError(
-                "OPENAI_API_KEY is required for CV onboarding. Set it in Doctor & Settings first."
+                "An LLM API key (OPENAI_API_KEY or OPENROUTER_API_KEY) is required for CV onboarding. "
+                "Set it in Doctor & Settings first."
             )
         llm_client = OpenAICompatClient.from_secrets(secrets)
         try:
@@ -342,6 +455,29 @@ class TUIBackend:
             if callable(close_fn):
                 close_fn()
         return result.profile, result.sources
+
+    def apply_model_selection(
+        self,
+        model_id: str,
+        *,
+        provider_mode: str = "auto",
+        openrouter_api_key: str | None = None,
+    ) -> Path:
+        """Persist active model, provider base URL, and optional OpenRouter key to `.env`."""
+        cleaned_model = model_id.strip()
+        if not cleaned_model:
+            raise ValueError("Model ID cannot be empty.")
+
+        mode = provider_mode.strip().lower()
+        use_openrouter = mode == "openrouter" or (mode == "auto" and "/" in cleaned_model)
+
+        updates: dict[str, str | None] = {
+            "OPENAI_MODEL": cleaned_model,
+            "OPENAI_BASE_URL": OPENROUTER_BASE_URL if use_openrouter else "",
+        }
+        if openrouter_api_key and openrouter_api_key.strip():
+            updates["OPENROUTER_API_KEY"] = openrouter_api_key.strip()
+        return self.save_env_values(updates)
 
     def save_env_values(self, updates: Mapping[str, str | None]) -> Path:
         """Atomically upsert/remove keys in `~/.config/job-crawler/.env` with 0o600 mode."""
@@ -410,6 +546,9 @@ class TUIBackend:
         finally:
             if tmp_path is not None:
                 tmp_path.unlink(missing_ok=True)
+        for key, val in clean_updates.items():
+            if val is not None:
+                self._session_env_updates[key] = val
         return env_path
 
 
