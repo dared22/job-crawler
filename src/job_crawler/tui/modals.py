@@ -393,6 +393,7 @@ class CVOnboardingModal(ModalScreen[bool]):
             ),
             thread=True,
             exclusive=True,
+            exit_on_error=False,
             name="cv-onboarding",
         )
 
@@ -561,6 +562,7 @@ class ModelPickerModal(ModalScreen[str | None]):
             self.backend.fetch_openrouter_models,
             thread=True,
             exclusive=True,
+            exit_on_error=False,
             name="fetch-openrouter-models",
         )
 

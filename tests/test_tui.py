@@ -455,3 +455,37 @@ def test_fetch_openrouter_models_merges_live_catalog_and_excludes_batch_tee(tmp_
     by_id = {m.model_id: m for m in merged}
     assert by_id["qwen/qwen4-next-custom"].origin == "China"
     assert "131k ctx" in by_id["qwen/qwen4-next-custom"].notes
+
+
+def test_tui_worker_errors_stay_inline_without_crashing(tmp_path: Path) -> None:
+    backend, _run_calls, _deliver_calls = _setup_workspace(tmp_path)
+    cv_file = tmp_path / "cv.md"
+    cv_file.write_text("# Candidate\nPython PyTorch ML\n", encoding="utf-8")
+
+    def boom_init(_ctx: CLIContext, _opts: object) -> object:
+        raise RuntimeError("model not found 404")
+
+    backend.services = CLIServices(
+        init_handler=boom_init,  # type: ignore[arg-type]
+        run_handler=backend.services.run_handler,
+        deliver_handler=backend.services.deliver_handler,
+        doctor_network_checker=backend.services.doctor_network_checker,
+    )
+
+    async def _run() -> None:
+        app = PashasJobAgentApp(backend=backend)
+        async with app.run_test(size=(120, 38)) as pilot:
+            app.action_open_cv_onboarding()
+            await pilot.pause()
+            app.screen.query_one("#cv-path", Input).value = str(cv_file)
+            app.screen.query_one("#cv-preview", Button).press()
+            await pilot.pause()
+            app.screen.query_one("#cv-run", Button).press()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            # App must stay alive and show the error inline inside the modal
+            status_txt = str(app.screen.query_one("#cv-status", Static).render())
+            assert "model not found 404" in status_txt
+            assert app.screen.query_one("#cv-run", Button).disabled is False
+
+    asyncio.run(_run())

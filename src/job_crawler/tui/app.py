@@ -1235,6 +1235,7 @@ class PashasJobAgentApp(App[None]):
             lambda: self.backend.run_crawl(options),
             thread=True,
             exclusive=True,
+            exit_on_error=False,
             name="crawl-run",
         )
 
@@ -1584,6 +1585,7 @@ class PashasJobAgentApp(App[None]):
             lambda: self.backend.run_deliver(DeliverOptions(retry=True)),
             thread=True,
             exclusive=True,
+            exit_on_error=False,
             name="deliver-op",
         )
 
@@ -1593,6 +1595,7 @@ class PashasJobAgentApp(App[None]):
             lambda: self.backend.run_deliver(DeliverOptions(latest=True)),
             thread=True,
             exclusive=True,
+            exit_on_error=False,
             name="deliver-op",
         )
 
@@ -1649,6 +1652,7 @@ class PashasJobAgentApp(App[None]):
             lambda: self.backend.run_doctor(check_network=True),
             thread=True,
             exclusive=True,
+            exit_on_error=False,
             name="doctor-network",
         )
 
