@@ -357,27 +357,27 @@ def test_tui_model_switcher_chinese_models_and_openrouter_key(tmp_path: Path) ->
             await pilot.press("enter")
             await pilot.pause()
 
-            # ModelPickerModal is now open; filter to Chinese models and pick DeepSeek V3
+            # ModelPickerModal is now open; filter to Chinese models and pick DeepSeek V4.1 Flash
             app.screen.query_one("#model-filter", Input).value = "china"
             await pilot.pause()
             table = app.screen.query_one("#model-picker-table", DataTable)
-            assert table.row_count >= 5  # DeepSeek V3/R1, Qwen3/2.5, Kimi K2, GLM-4.5, MiniMax M1
+            assert table.row_count >= 10  # DeepSeek V4.1/V4/V3.2, Qwen4, Kimi K3.1/K3, GLM-5.4/5.3, MiniMax M4
 
-            app.screen.query_one("#model-custom-id", Input).value = "deepseek/deepseek-chat-v3-0324"
+            app.screen.query_one("#model-custom-id", Input).value = "deepseek/deepseek-v4.1-flash"
             app.screen.query_one("#model-openrouter-key", Input).value = "sk-or-v1-secret-test-123"
             app.screen.query_one("#model-save", Button).press()
             await pilot.pause()
 
             # Home meta bar reflects active Chinese model + OpenRouter provider
             meta_txt = str(app.query_one("#home-meta-bar", Static).render())
-            assert "deepseek/deepseek-chat-v3-0324" in meta_txt
+            assert "deepseek/deepseek-v4.1-flash" in meta_txt
             assert "OpenRouter" in meta_txt
 
             # Persisted in .env with 0o600 permissions
             env_file = backend.paths.config_env_path
             assert stat.S_IMODE(os.stat(env_file).st_mode) == 0o600
             loaded = load_secrets(paths=backend.paths, env={}, home=tmp_path)
-            assert loaded.openai_model == "deepseek/deepseek-chat-v3-0324"
+            assert loaded.openai_model == "deepseek/deepseek-v4.1-flash"
             assert loaded.uses_openrouter is True
             assert loaded.effective_llm_base_url() == OPENROUTER_BASE_URL
             assert loaded.effective_llm_api_key() == "sk-or-v1-secret-test-123"
@@ -388,7 +388,7 @@ def test_tui_model_switcher_chinese_models_and_openrouter_key(tmp_path: Path) ->
             # OpenAICompatClient.from_secrets routes cleanly to OpenRouter with the OpenRouter key
             client = OpenAICompatClient.from_secrets(loaded)
             try:
-                assert client.model == "deepseek/deepseek-chat-v3-0324"
+                assert client.model == "deepseek/deepseek-v4.1-flash"
                 assert "openrouter.ai" in client.base_url
             finally:
                 client.close()
@@ -400,14 +400,14 @@ def test_tui_model_switcher_chinese_models_and_openrouter_key(tmp_path: Path) ->
             assert or_input.value == ""
             assert "Configured" in or_input.placeholder
 
-            # Switch to Qwen via `m` hotkey (when not typing in an input)
+            # Switch to Qwen 4 Max via `m` hotkey (when not typing in an input)
             app.query_one("#doctor-table", DataTable).focus()
             await pilot.press("m")
             await pilot.pause()
-            app.screen.query_one("#model-custom-id", Input).value = "qwen/qwen3-235b-a22b"
+            app.screen.query_one("#model-custom-id", Input).value = "qwen/qwen4-max"
             app.screen.query_one("#model-save", Button).press()
             await pilot.pause()
-            assert app.snapshot.secrets.openai_model == "qwen/qwen3-235b-a22b"
+            assert app.snapshot.secrets.openai_model == "qwen/qwen4-max"
             assert app.snapshot.secrets.uses_openrouter is True
 
             # Switch back to direct OpenAI model -> clears OpenRouter base URL
@@ -423,3 +423,35 @@ def test_tui_model_switcher_chinese_models_and_openrouter_key(tmp_path: Path) ->
             assert reloaded_openai.uses_openrouter is False
 
     asyncio.run(_run())
+
+
+def test_fetch_openrouter_models_merges_live_catalog_and_excludes_batch_tee(tmp_path: Path) -> None:
+    import httpx
+
+    backend, _run_calls, _deliver_calls = _setup_workspace(tmp_path)
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": "qwen/qwen4-max", "name": "Qwen 4 Max", "context_length": 256000},
+                    {"id": "qwen/qwen4-next-custom", "name": "Qwen 4 Next", "context_length": 131072},
+                    {"id": "deepseek/deepseek-v4.1-flash:batch", "name": "Ignore Batch"},
+                    {"id": "qwen/qwen4-35b-a3b:tee", "name": "Ignore TEE"},
+                ]
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        merged = backend.fetch_openrouter_models(client=client)
+
+    ids = [m.model_id for m in merged]
+    assert "deepseek/deepseek-v4.1-flash" in ids
+    assert "qwen/qwen4-max" in ids
+    assert "qwen/qwen4-next-custom" in ids
+    assert "deepseek/deepseek-v4.1-flash:batch" not in ids
+    assert "qwen/qwen4-35b-a3b:tee" not in ids
+    by_id = {m.model_id: m for m in merged}
+    assert by_id["qwen/qwen4-next-custom"].origin == "China"
+    assert "131k ctx" in by_id["qwen/qwen4-next-custom"].notes

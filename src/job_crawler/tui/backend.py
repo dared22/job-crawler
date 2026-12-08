@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from job_crawler.cli.app import (
     CLIContext,
     CLIServices,
@@ -62,92 +64,133 @@ class ModelPreset:
 
 
 MODEL_PRESETS: tuple[ModelPreset, ...] = (
-    # Chinese models via OpenRouter
+    # Chinese flagship & fast models via OpenRouter
     ModelPreset(
-        "deepseek/deepseek-chat-v3-0324",
-        "DeepSeek V3",
+        "deepseek/deepseek-v4.1-flash",
+        "DeepSeek V4.1 Flash",
         "OpenRouter",
         "China",
-        "Fast, strong JSON extraction, very low cost",
+        "Latest DeepSeek 4.1 fast & low-cost extraction",
     ),
     ModelPreset(
-        "deepseek/deepseek-r1",
-        "DeepSeek R1",
+        "deepseek/deepseek-v4-pro",
+        "DeepSeek V4 Pro",
         "OpenRouter",
         "China",
-        "Deep reasoning model via OpenRouter",
+        "DeepSeek V4 flagship reasoning & analysis",
     ),
     ModelPreset(
-        "qwen/qwen3-235b-a22b",
-        "Qwen3 235B A22B",
+        "deepseek/deepseek-v3.2",
+        "DeepSeek V3.2",
         "OpenRouter",
         "China",
-        "Alibaba flagship MoE model",
+        "Budget-friendly structured JSON extraction",
     ),
     ModelPreset(
-        "qwen/qwen-2.5-72b-instruct",
-        "Qwen 2.5 72B Instruct",
+        "qwen/qwen4-max",
+        "Qwen 4 Max",
         "OpenRouter",
         "China",
-        "Reliable multilingual & Norwegian extraction",
+        "Alibaba Qwen 4 flagship model",
     ),
     ModelPreset(
-        "moonshotai/kimi-k2",
-        "Kimi K2",
+        "qwen/qwen4-35b-a3b",
+        "Qwen 4 35B A3B",
         "OpenRouter",
         "China",
-        "Moonshot AI flagship agentic model",
+        "Fast Qwen 4 MoE for high-volume extraction",
     ),
     ModelPreset(
-        "z-ai/glm-4.5",
-        "GLM-4.5",
+        "moonshotai/kimi-k3.1-pro",
+        "Kimi K3.1 Pro",
+        "OpenRouter",
+        "China",
+        "Moonshot AI Kimi flagship model",
+    ),
+    ModelPreset(
+        "moonshotai/kimi-k3",
+        "Kimi K3",
+        "OpenRouter",
+        "China",
+        "Fast Moonshot AI model",
+    ),
+    ModelPreset(
+        "z-ai/glm-5.4",
+        "GLM-5.4",
         "OpenRouter",
         "China",
         "Zhipu AI flagship model",
     ),
     ModelPreset(
-        "minimax/minimax-m1",
-        "MiniMax M1",
+        "z-ai/glm-5.3-flash",
+        "GLM-5.3 Flash",
         "OpenRouter",
         "China",
-        "Long-context reasoning model",
+        "Fast Zhipu AI extraction model",
     ),
-    # OpenAI Direct & Global models
     ModelPreset(
-        "gpt-4o-mini",
-        "GPT-4o mini",
-        "OpenAI",
+        "minimax/minimax-m4",
+        "MiniMax M4",
+        "OpenRouter",
+        "China",
+        "MiniMax flagship model",
+    ),
+    # Global flagship & fast models
+    ModelPreset(
+        "openai/gpt-6.2-sol",
+        "GPT-6.2 Sol",
+        "OpenRouter",
         "US",
-        "Fast OpenAI default",
+        "Top OpenAI model via OpenRouter",
+    ),
+    ModelPreset(
+        "anthropic/claude-sonnet-5.5",
+        "Claude Sonnet 5.5",
+        "OpenRouter",
+        "US",
+        "High nuance & CV analysis via OpenRouter",
+    ),
+    ModelPreset(
+        "anthropic/claude-opus-5.5",
+        "Claude Opus 5.5",
+        "OpenRouter",
+        "US",
+        "Anthropic flagship via OpenRouter",
+    ),
+    ModelPreset(
+        "google/gemini-3.8-flash",
+        "Gemini 3.8 Flash",
+        "OpenRouter",
+        "US",
+        "Ultra-fast & affordable via OpenRouter",
     ),
     ModelPreset(
         "gpt-4.1-mini",
         "GPT-4.1 mini",
         "OpenAI",
         "US",
-        "Crisp structured output via OpenAI",
+        "Crisp structured output via OpenAI Direct",
     ),
     ModelPreset(
-        "gpt-4.1",
-        "GPT-4.1",
+        "gpt-4o-mini",
+        "GPT-4o mini",
         "OpenAI",
         "US",
-        "Flagship OpenAI accuracy",
+        "Fast OpenAI Direct default",
     ),
-    ModelPreset(
-        "anthropic/claude-sonnet-4",
-        "Claude Sonnet 4",
-        "OpenRouter",
-        "US",
-        "High nuance & CV analysis via OpenRouter",
-    ),
-    ModelPreset(
-        "google/gemini-2.5-flash",
-        "Gemini 2.5 Flash",
-        "OpenRouter",
-        "US",
-        "Very fast & affordable via OpenRouter",
-    ),
+)
+
+_CHINESE_MODEL_PREFIXES: tuple[str, ...] = (
+    "deepseek/",
+    "qwen/",
+    "moonshotai/",
+    "z-ai/",
+    "minimax/",
+    "baidu/",
+    "bytedance/",
+    "tencent/",
+    "stepfun/",
+    "01-ai/",
 )
 
 
@@ -478,6 +521,52 @@ class TUIBackend:
         if openrouter_api_key and openrouter_api_key.strip():
             updates["OPENROUTER_API_KEY"] = openrouter_api_key.strip()
         return self.save_env_values(updates)
+
+    def fetch_openrouter_models(
+        self,
+        *,
+        client: httpx.Client | None = None,
+    ) -> list[ModelPreset]:
+        """Fetch live OpenRouter models and merge with curated presets (curated first)."""
+        owned = client is None
+        http = client or httpx.Client(timeout=12.0, follow_redirects=False)
+        try:
+            resp = http.get(
+                f"{OPENROUTER_BASE_URL}/models",
+                headers={"User-Agent": "job-crawler/1.0"},
+            )
+            resp.raise_for_status()
+            raw_items = resp.json().get("data", [])
+        finally:
+            if owned:
+                http.close()
+
+        merged: list[ModelPreset] = list(MODEL_PRESETS)
+        seen = {p.model_id for p in merged}
+        live_extra: list[ModelPreset] = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            mid = str(item.get("id") or "").strip()
+            if not mid or mid in seen or ":batch" in mid or ":tee" in mid:
+                continue
+            seen.add(mid)
+            name = str(item.get("name") or mid).strip()
+            origin = "China" if mid.startswith(_CHINESE_MODEL_PREFIXES) else "Global"
+            ctx = item.get("context_length")
+            ctx_note = f"{int(ctx) // 1000}k ctx" if isinstance(ctx, (int, float)) and ctx >= 1000 else "Live catalog"
+            live_extra.append(
+                ModelPreset(
+                    model_id=mid,
+                    name=name[:36],
+                    provider="OpenRouter",
+                    origin=origin,
+                    notes=ctx_note,
+                )
+            )
+        live_extra.sort(key=lambda m: (0 if m.origin == "China" else 1, m.model_id))
+        merged.extend(live_extra)
+        return merged
 
     def save_env_values(self, updates: Mapping[str, str | None]) -> Path:
         """Atomically upsert/remove keys in `~/.config/job-crawler/.env` with 0o600 mode."""

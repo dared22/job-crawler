@@ -420,6 +420,7 @@ class ModelPickerModal(ModalScreen[str | None]):
     def __init__(self, backend: TUIBackend) -> None:
         super().__init__()
         self.backend = backend
+        self._catalog: list[ModelPreset] = list(MODEL_PRESETS)
         self._filtered: list[ModelPreset] = list(MODEL_PRESETS)
 
     def compose(self) -> ComposeResult:
@@ -445,16 +446,17 @@ class ModelPickerModal(ModalScreen[str | None]):
             with Horizontal(classes="field-row"):
                 yield Static("Filter Presets", classes="field-label")
                 yield Input(
-                    placeholder="Type china, deepseek, qwen, kimi, glm, minimax, openai...",
+                    placeholder="Type china, qwen4, deepseek, v4.1, kimi, glm, minimax, openai...",
                     id="model-filter",
                     classes="field-input",
                 )
+                yield Button("↻ Live OpenRouter", id="model-fetch-live")
             yield DataTable(id="model-picker-table", cursor_type="row")
             with Horizontal(classes="field-row"):
                 yield Static("Model ID *", classes="field-label")
                 yield Input(
                     value=sec.openai_model,
-                    placeholder="e.g. deepseek/deepseek-chat-v3-0324 or gpt-4.1-mini",
+                    placeholder="e.g. deepseek/deepseek-v4.1-flash or qwen/qwen4-max",
                     id="model-custom-id",
                     classes="field-input",
                 )
@@ -493,7 +495,7 @@ class ModelPickerModal(ModalScreen[str | None]):
         cleaned = query.strip().lower()
         tokens = cleaned.split() if cleaned else []
         filtered: list[ModelPreset] = []
-        for preset in MODEL_PRESETS:
+        for preset in self._catalog:
             hay = (
                 f"{preset.model_id} {preset.name} {preset.provider} "
                 f"{preset.origin} {preset.notes}"
@@ -547,6 +549,36 @@ class ModelPickerModal(ModalScreen[str | None]):
             self.dismiss(None)
         elif event.button.id == "model-save":
             self._apply()
+        elif event.button.id == "model-fetch-live":
+            self._fetch_live_catalog()
+
+    def _fetch_live_catalog(self) -> None:
+        err = self.query_one("#model-error", Static)
+        btn = self.query_one("#model-fetch-live", Button)
+        btn.disabled = True
+        err.update(f"[{CYAN_ACCENT}]Fetching live models from OpenRouter…[/]")
+        self.run_worker(
+            self.backend.fetch_openrouter_models,
+            thread=True,
+            exclusive=True,
+            name="fetch-openrouter-models",
+        )
+
+    def on_worker_state_changed(self, event: object) -> None:
+        from textual.worker import Worker, WorkerState
+
+        worker = getattr(event, "worker", None)
+        if not isinstance(worker, Worker) or worker.name != "fetch-openrouter-models":
+            return
+        err = self.query_one("#model-error", Static)
+        btn = self.query_one("#model-fetch-live", Button)
+        btn.disabled = False
+        if worker.state == WorkerState.SUCCESS and isinstance(worker.result, list):
+            self._catalog = worker.result
+            self._populate_table(self.query_one("#model-filter", Input).value)
+            err.update(f"[{MINT_SUCCESS}]Loaded {len(self._catalog)} models (including live OpenRouter catalog).[/]")
+        elif worker.state == WorkerState.ERROR:
+            err.update(f"[#FB7185]Could not fetch live OpenRouter catalog: {worker.error}[/]")
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id == "model-filter":
