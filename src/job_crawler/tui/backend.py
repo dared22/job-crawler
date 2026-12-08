@@ -35,10 +35,15 @@ from job_crawler.config.loader import ConfigError, load_profile, load_sources, s
 from job_crawler.config.paths import AppPaths, resolve_paths
 from job_crawler.config.secrets import OPENROUTER_BASE_URL, SecretsConfig, load_secrets
 from job_crawler.delivery.store import DeliveryStore
+from job_crawler.delivery.telegram import (
+    DEFAULT_TELEGRAM_API_BASE_URL,
+    _redact_bot_paths_str,
+    install_httpx_token_redaction,
+)
 from job_crawler.llm import OpenAICompatClient
 from job_crawler.models.delivery import DeliveryChannelType, DeliveryRecord, DeliveryResult
 from job_crawler.models.job import SelectedJob
-from job_crawler.models.profile import CandidateProfile
+from job_crawler.models.profile import CandidateProfile, DeliveryConfig
 from job_crawler.models.source import SourcesConfig
 from job_crawler.onboarding.cv_extract import extract_cv_text
 from job_crawler.onboarding.prompts import MAX_CV_PROMPT_CHARS
@@ -567,6 +572,179 @@ class TUIBackend:
         live_extra.sort(key=lambda m: (0 if m.origin == "China" else 1, m.model_id))
         merged.extend(live_extra)
         return merged
+
+    def _resolve_telegram_token(self, bot_token: str | None) -> str:
+        cleaned = (bot_token or "").strip()
+        if cleaned:
+            return cleaned
+        sec = load_secrets(paths=self.paths, env=self._effective_env(), home=self.home)
+        existing = sec.get_telegram_bot_token()
+        if existing:
+            return existing
+        raise ValueError("Enter your Telegram Bot Token from @BotFather first.")
+
+    def _resolve_telegram_chat_id(self, chat_id: str | None) -> str:
+        cleaned = (chat_id or "").strip()
+        if cleaned:
+            return cleaned
+        sec = load_secrets(paths=self.paths, env=self._effective_env(), home=self.home)
+        if sec.telegram_chat_id:
+            return sec.telegram_chat_id
+        raise ValueError(
+            "Enter your Telegram Chat ID (or send /start to your bot and click 'Detect Chat ID')."
+        )
+
+    def detect_telegram_chat(
+        self,
+        bot_token: str | None = None,
+        *,
+        client: httpx.Client | None = None,
+    ) -> tuple[str | None, str | None, str]:
+        """Verify Telegram bot token via getMe and detect latest chat_id via getUpdates."""
+        token = self._resolve_telegram_token(bot_token)
+        install_httpx_token_redaction()
+        owned = client is None
+        http = client or httpx.Client(timeout=12.0, follow_redirects=False)
+        try:
+            me_resp = http.get(f"{DEFAULT_TELEGRAM_API_BASE_URL}/bot{token}/getMe")
+            if me_resp.status_code in {401, 403, 404}:
+                raise RuntimeError(
+                    f"Telegram rejected the bot token (HTTP {me_resp.status_code}). "
+                    "Double-check the token copied from @BotFather."
+                )
+            me_resp.raise_for_status()
+            me_data = me_resp.json()
+            if not me_data.get("ok"):
+                desc = _redact_bot_paths_str(str(me_data.get("description") or "unknown error"))
+                raise RuntimeError(f"Telegram getMe failed: {desc}")
+            bot_info = me_data.get("result") or {}
+            bot_username = bot_info.get("username") or bot_info.get("first_name")
+
+            upd_resp = http.get(
+                f"{DEFAULT_TELEGRAM_API_BASE_URL}/bot{token}/getUpdates",
+                params={"limit": 20},
+            )
+            upd_resp.raise_for_status()
+            upd_data = upd_resp.json()
+            updates = upd_data.get("result") if isinstance(upd_data, dict) else []
+        except httpx.HTTPError as exc:
+            safe_msg = _redact_bot_paths_str(str(exc)).replace(token, "[REDACTED]")
+            raise RuntimeError(f"Telegram API request failed: {safe_msg}") from None
+        finally:
+            if owned:
+                http.close()
+
+        detected_id: str | None = None
+        detected_label: str = ""
+        if isinstance(updates, list):
+            for item in reversed(updates):
+                if not isinstance(item, dict):
+                    continue
+                for container_key in ("message", "edited_message", "channel_post", "my_chat_member"):
+                    container = item.get(container_key)
+                    if isinstance(container, dict) and isinstance(container.get("chat"), dict):
+                        chat = container["chat"]
+                        raw_id = chat.get("id")
+                        if raw_id is not None:
+                            detected_id = str(raw_id)
+                            detected_label = (
+                                str(chat.get("title") or "").strip()
+                                or str(chat.get("username") or "").strip()
+                                or str(chat.get("first_name") or "").strip()
+                            )
+                            break
+                if detected_id is not None:
+                    break
+
+        bot_tag = f"@{bot_username}" if bot_username else "Bot"
+        if detected_id is not None:
+            who = f" ({detected_label})" if detected_label else ""
+            return (
+                str(bot_username) if bot_username else None,
+                detected_id,
+                f"Connected to {bot_tag} — detected Chat ID {detected_id}{who}.",
+            )
+        return (
+            str(bot_username) if bot_username else None,
+            None,
+            f"Verified {bot_tag}, but no messages found yet. Open {bot_tag} in Telegram, "
+            "send /start, then click 'Detect Chat ID' again.",
+        )
+
+    def save_telegram_settings(
+        self,
+        *,
+        bot_token: str | None = None,
+        chat_id: str | None = None,
+        set_default_channel: bool = False,
+    ) -> Path:
+        """Persist Telegram credentials to `.env` (0o600) and optionally set default channel."""
+        updates: dict[str, str | None] = {}
+        if bot_token and bot_token.strip():
+            updates["TELEGRAM_BOT_TOKEN"] = bot_token.strip()
+        if chat_id is not None:
+            updates["TELEGRAM_CHAT_ID"] = chat_id.strip()
+        env_path = self.save_env_values(updates)
+
+        if set_default_channel and self.paths.profile_path.exists():
+            try:
+                prof = load_profile(self.paths.profile_path)
+                if prof.delivery.default_channel != "telegram":
+                    updated = prof.model_copy(
+                        update={"delivery": DeliveryConfig(default_channel="telegram")}
+                    )
+                    self.save_profile_config(updated)
+            except ConfigError:
+                pass
+        return env_path
+
+    def send_telegram_test_message(
+        self,
+        *,
+        bot_token: str | None = None,
+        chat_id: str | None = None,
+        client: httpx.Client | None = None,
+    ) -> str:
+        """Send a plain-text test ping to confirm Telegram bot delivery works."""
+        token = self._resolve_telegram_token(bot_token)
+        resolved_chat = self._resolve_telegram_chat_id(chat_id)
+        install_httpx_token_redaction()
+        owned = client is None
+        http = client or httpx.Client(timeout=12.0, follow_redirects=False)
+        try:
+            resp = http.post(
+                f"{DEFAULT_TELEGRAM_API_BASE_URL}/bot{token}/sendMessage",
+                json={
+                    "chat_id": resolved_chat,
+                    "text": (
+                        "✅ PashasJobAgent Telegram bot connected!\n"
+                        "You will receive verified job digests in this chat."
+                    ),
+                },
+            )
+            if resp.status_code != 200:
+                detail = ""
+                try:
+                    detail = str(resp.json().get("description") or "")
+                except Exception:
+                    detail = resp.text[:200]
+                safe_detail = _redact_bot_paths_str(detail).replace(token, "[REDACTED]")
+                raise RuntimeError(
+                    f"Telegram sendMessage failed (HTTP {resp.status_code}): {safe_detail}"
+                )
+            data = resp.json()
+            if not data.get("ok"):
+                safe_desc = _redact_bot_paths_str(
+                    str(data.get("description") or "unknown error")
+                ).replace(token, "[REDACTED]")
+                raise RuntimeError(f"Telegram sendMessage failed: {safe_desc}")
+        except httpx.HTTPError as exc:
+            safe_msg = _redact_bot_paths_str(str(exc)).replace(token, "[REDACTED]")
+            raise RuntimeError(f"Telegram API request failed: {safe_msg}") from None
+        finally:
+            if owned:
+                http.close()
+        return f"Test message sent to Chat ID {resolved_chat}!"
 
     def save_env_values(self, updates: Mapping[str, str | None]) -> Path:
         """Atomically upsert/remove keys in `~/.config/job-crawler/.env` with 0o600 mode."""

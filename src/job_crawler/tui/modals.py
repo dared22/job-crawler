@@ -625,6 +625,174 @@ class ModelPickerModal(ModalScreen[str | None]):
         self.dismiss(model_id)
 
 
+class TelegramSetupModal(ModalScreen[bool]):
+    """Guided Telegram Bot setup modal with instructions, Chat ID detection, and test ping."""
+
+    BINDINGS = [("escape", "cancel", "Cancel")]
+
+    def __init__(self, backend: TUIBackend) -> None:
+        super().__init__()
+        self.backend = backend
+
+    def compose(self) -> ComposeResult:
+        snap = self.backend.load_snapshot()
+        sec = snap.secrets
+        tok_status = (
+            f"[{MINT_SUCCESS}]configured[/]" if sec.telegram_bot_token else "[#FBBF24]not set[/]"
+        )
+        chat_status = (
+            f"[{MINT_SUCCESS}]{sec.telegram_chat_id}[/]"
+            if sec.telegram_chat_id
+            else "[#FBBF24]not set[/]"
+        )
+        tok_placeholder = (
+            "Configured (leave blank to keep)" if sec.telegram_bot_token else "123456789:AAH..."
+        )
+        with VerticalScroll(classes="modal-dialog"):
+            yield Static("Configure Telegram Bot", classes="modal-title")
+            yield Static(
+                f"[{FG_MUTED}]Status:[/] Token {tok_status}  ·  Chat ID {chat_status}\n\n"
+                f"[bold {PINK_PRIMARY}]Quick Setup Guide[/]\n"
+                f"  [bold {CYAN_ACCENT}]1.[/] [{FG_SECONDARY}]Open [bold {FG_PRIMARY}]@BotFather[/] in Telegram and send "
+                f"[bold {FG_PRIMARY}]/newbot[/] to create a bot and copy its Bot Token.[/]\n"
+                f"  [bold {CYAN_ACCENT}]2.[/] [{FG_SECONDARY}]Open your new bot in Telegram and send "
+                f"[bold {FG_PRIMARY}]/start[/] (or add it to a group/channel and send a message).[/]\n"
+                f"  [bold {CYAN_ACCENT}]3.[/] [{FG_SECONDARY}]Paste the token below and click [bold {FG_PRIMARY}]Detect Chat ID[/] "
+                "to fill your Chat ID automatically.[/]\n"
+                f"  [bold {CYAN_ACCENT}]4.[/] [{FG_SECONDARY}]Click [bold {FG_PRIMARY}]Save & Send Test[/] — saved securely "
+                "to ~/.config/job-crawler/.env (0600).[/]",
+                id="tg-guide",
+            )
+            with Horizontal(classes="field-row"):
+                yield Static("Bot Token", classes="field-label")
+                yield Input(
+                    placeholder=tok_placeholder,
+                    password=True,
+                    id="tg-bot-token",
+                    classes="field-input",
+                )
+            with Horizontal(classes="field-row"):
+                yield Static("Chat ID", classes="field-label")
+                yield Input(
+                    value=sec.telegram_chat_id or "",
+                    placeholder="Numeric ID e.g. 123456789 (or -100... for group)",
+                    id="tg-chat-id",
+                    classes="field-input",
+                )
+                yield Button("Detect Chat ID", id="tg-detect")
+            with Horizontal(classes="switch-row"):
+                yield Static("Use Telegram as default", classes="switch-label")
+                yield Switch(value=True, id="tg-set-default")
+            yield Static("", id="tg-status")
+            with Horizontal(classes="modal-actions"):
+                yield Button("Cancel", id="tg-cancel")
+                yield Button("Save Only", id="tg-save")
+                yield Button("Save & Send Test", id="tg-save-test", variant="primary")
+
+    def on_mount(self) -> None:
+        self.query_one("#tg-bot-token", Input).focus()
+
+    def action_cancel(self) -> None:
+        self.dismiss(False)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        bid = event.button.id or ""
+        if bid == "tg-cancel":
+            self.dismiss(False)
+        elif bid == "tg-detect":
+            self._start_detect()
+        elif bid == "tg-save":
+            self._save_only()
+        elif bid == "tg-save-test":
+            self._save_and_test()
+
+    def _set_busy(self, busy: bool) -> None:
+        for btn_id in ("#tg-detect", "#tg-save", "#tg-save-test"):
+            self.query_one(btn_id, Button).disabled = busy
+
+    def _start_detect(self) -> None:
+        token = self.query_one("#tg-bot-token", Input).value.strip() or None
+        status = self.query_one("#tg-status", Static)
+        self._set_busy(True)
+        status.update(f"[{CYAN_ACCENT}]Checking Telegram Bot API (getMe + getUpdates)…[/]")
+        self.run_worker(
+            lambda: self.backend.detect_telegram_chat(token),
+            thread=True,
+            exclusive=True,
+            exit_on_error=False,
+            name="tg-detect",
+        )
+
+    def _save_only(self) -> None:
+        token = self.query_one("#tg-bot-token", Input).value.strip() or None
+        chat_id = self.query_one("#tg-chat-id", Input).value.strip()
+        set_default = self.query_one("#tg-set-default", Switch).value
+        status = self.query_one("#tg-status", Static)
+        try:
+            self.backend.save_telegram_settings(
+                bot_token=token,
+                chat_id=chat_id,
+                set_default_channel=set_default,
+            )
+        except Exception as exc:
+            status.update(f"[#FB7185]Could not save Telegram settings: {exc}[/]")
+            return
+        self.dismiss(True)
+
+    def _save_and_test(self) -> None:
+        token = self.query_one("#tg-bot-token", Input).value.strip() or None
+        chat_id = self.query_one("#tg-chat-id", Input).value.strip()
+        set_default = self.query_one("#tg-set-default", Switch).value
+        status = self.query_one("#tg-status", Static)
+        try:
+            self.backend.save_telegram_settings(
+                bot_token=token,
+                chat_id=chat_id,
+                set_default_channel=set_default,
+            )
+        except Exception as exc:
+            status.update(f"[#FB7185]Could not save Telegram settings: {exc}[/]")
+            return
+
+        self._set_busy(True)
+        status.update(f"[bold {PINK_PRIMARY}]Saved to .env — sending Telegram test message…[/]")
+        self.run_worker(
+            lambda: self.backend.send_telegram_test_message(
+                bot_token=token,
+                chat_id=chat_id or None,
+            ),
+            thread=True,
+            exclusive=True,
+            exit_on_error=False,
+            name="tg-test",
+        )
+
+    def on_worker_state_changed(self, event: object) -> None:
+        from textual.worker import Worker, WorkerState
+
+        worker = getattr(event, "worker", None)
+        if not isinstance(worker, Worker) or worker.name not in {"tg-detect", "tg-test"}:
+            return
+        self._set_busy(False)
+        status = self.query_one("#tg-status", Static)
+
+        if worker.name == "tg-detect":
+            if worker.state == WorkerState.SUCCESS and isinstance(worker.result, tuple):
+                _bot_user, detected_id, msg = worker.result
+                if detected_id:
+                    self.query_one("#tg-chat-id", Input).value = detected_id
+                    status.update(f"[{MINT_SUCCESS}]{msg}[/]")
+                else:
+                    status.update(f"[#FBBF24]{msg}[/]")
+            elif worker.state == WorkerState.ERROR:
+                status.update(f"[#FB7185]{worker.error}[/]")
+        elif worker.name == "tg-test":
+            if worker.state == WorkerState.SUCCESS:
+                self.dismiss(True)
+            elif worker.state == WorkerState.ERROR:
+                status.update(f"[#FB7185]Saved .env, but test send failed: {worker.error}[/]")
+
+
 class HelpModal(ModalScreen[None]):
     """Quick keyboard shortcuts & navigation overlay."""
 
@@ -640,6 +808,7 @@ class HelpModal(ModalScreen[None]):
                 f"  [bold {CYAN_ACCENT}]{'1-7':<10}[/] [{FG_SECONDARY}]Jump directly to any view (1 Home through 7 Schedule)[/]\n"
                 f"  [bold {CYAN_ACCENT}]{'/':<10}[/] [{FG_SECONDARY}]Focus Home command and job search bar[/]\n"
                 f"  [bold {CYAN_ACCENT}]{'m':<10}[/] [{FG_SECONDARY}]Switch LLM model and OpenRouter API key[/]\n"
+                f"  [bold {CYAN_ACCENT}]{'t':<10}[/] [{FG_SECONDARY}]Configure Telegram bot (guided setup, detect Chat ID & test)[/]\n"
                 f"  [bold {CYAN_ACCENT}]{'r':<10}[/] [{FG_SECONDARY}]Start a discovery crawl[/]\n"
                 f"  [bold {CYAN_ACCENT}]{'d':<10}[/] [{FG_SECONDARY}]Open Doctor & API settings[/]\n"
                 f"  [bold {CYAN_ACCENT}]{'o':<10}[/] [{FG_SECONDARY}]Open selected job URL in browser (Discover view)[/]\n"

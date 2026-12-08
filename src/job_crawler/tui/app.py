@@ -70,6 +70,7 @@ from job_crawler.tui.modals import (
     CVOnboardingModal,
     HelpModal,
     ModelPickerModal,
+    TelegramSetupModal,
     TrackModal,
 )
 from job_crawler.tui.theme import (
@@ -150,6 +151,7 @@ class PashasCommandProvider(Provider):
             ("Go to Schedule Generator", "Generate cron or macOS launchd automation snippets", lambda: app.switch_view("schedule")),
             ("Open CV Onboarding Wizard", "Analyze a PDF/MD/TXT CV to generate tracks & sources", app.action_open_cv_onboarding),
             ("Switch LLM Model (Chinese / OpenRouter / OpenAI)", "Pick DeepSeek, Qwen, Kimi, GLM, MiniMax, GPT & set OpenRouter key", app.action_open_model_picker),
+            ("Configure Telegram Bot (Setup & Test)", "Guided @BotFather setup, auto-detect Chat ID & send test message", app.action_open_telegram_setup),
             ("Run Doctor Network Checks", "Test live connectivity to LLM, Telegram, Bindeleddet, FINN.no", app.action_doctor_network),
             ("Retry Failed/Pending Deliveries", "Replay unsent digest chunks to Telegram", app.action_retry_deliveries),
             ("Send Latest Digest", "Deliver the most recent saved digest", app.action_send_latest_digest),
@@ -191,6 +193,7 @@ class PashasJobAgentApp(App[None]):
         Binding("7", "nav_7", "Schedule", show=False),
         Binding("r", "hotkey_run", "Run", show=False),
         Binding("m", "hotkey_model", "Model", show=False),
+        Binding("t", "hotkey_telegram", "Telegram", show=False),
         Binding("d", "hotkey_doctor", "Doctor", show=False),
         Binding("o", "open_selected_job", "Open URL", show=False),
         Binding("escape", "handle_escape", "Back", show=False),
@@ -259,6 +262,7 @@ class PashasJobAgentApp(App[None]):
             f"[bold {FG_PRIMARY}]tab[/] [{FG_MUTED}]next[/]   "
             f"[bold {FG_PRIMARY}]ctrl+p[/] [{FG_MUTED}]commands[/]   "
             f"[bold {FG_PRIMARY}]m[/] [{FG_MUTED}]model[/]   "
+            f"[bold {FG_PRIMARY}]t[/] [{FG_MUTED}]telegram[/]   "
             f"[bold {FG_PRIMARY}]r[/] [{FG_MUTED}]run[/]   "
             f"[bold {FG_PRIMARY}]?[/] [{FG_MUTED}]help[/]   "
             f"[bold {FG_PRIMARY}]ctrl+q[/] [{FG_MUTED}]quit[/]",
@@ -415,6 +419,7 @@ class PashasJobAgentApp(App[None]):
                 yield Static("Profile & Role Tracks  [dim](profile.yaml)[/]", classes="view-title")
                 with Horizontal(classes="toolbar"):
                     yield Button("CV Onboarding", id="btn-cv-onboarding")
+                    yield Button("Telegram Setup", id="btn-setup-telegram-prof")
                     yield Button("Reload", id="btn-profile-reload")
                     yield Button("Save profile.yaml", id="btn-profile-save", variant="primary")
 
@@ -502,6 +507,7 @@ class PashasJobAgentApp(App[None]):
             with Horizontal(classes="view-header"):
                 yield Static("Deliveries & Digest History", classes="view-title")
                 with Horizontal(classes="toolbar"):
+                    yield Button("Telegram Setup", id="btn-setup-telegram-deliv")
                     yield Button("Refresh", id="btn-deliv-refresh")
                     yield Button("Send Latest", id="btn-deliv-latest")
                     yield Button("Retry Pending", id="btn-deliv-retry", variant="primary")
@@ -518,6 +524,7 @@ class PashasJobAgentApp(App[None]):
                 yield Static("Doctor & API Settings  [dim](.env)[/]", classes="view-title")
                 with Horizontal(classes="toolbar"):
                     yield Button("Switch Model", id="btn-switch-model")
+                    yield Button("Telegram Setup", id="btn-setup-telegram-doc")
                     yield Button("Local Checks", id="btn-doc-local")
                     yield Button("Check Network", id="btn-doc-network", variant="primary")
 
@@ -840,6 +847,10 @@ class PashasJobAgentApp(App[None]):
         if not self._is_typing_in_input():
             self.action_open_model_picker()
 
+    def action_hotkey_telegram(self) -> None:
+        if not self._is_typing_in_input():
+            self.action_open_telegram_setup()
+
     def action_hotkey_doctor(self) -> None:
         if not self._is_typing_in_input():
             self.switch_view("doctor")
@@ -889,6 +900,13 @@ class PashasJobAgentApp(App[None]):
                 "Switch LLM model",
                 "Pick DeepSeek, Qwen, Kimi, GLM, or OpenAI",
                 "model switch llm openrouter deepseek qwen kimi glm minimax china gpt claude gemini",
+            ),
+            _HomeSuggestion(
+                "action",
+                "telegram",
+                "Configure Telegram bot",
+                "Guided @BotFather setup, detect Chat ID & test ping",
+                "telegram bot botfather chat id notify alerts setup",
             ),
             _HomeSuggestion(
                 "action",
@@ -1043,6 +1061,8 @@ class PashasJobAgentApp(App[None]):
             self.action_open_cv_onboarding()
         elif key == "model":
             self.action_open_model_picker()
+        elif key == "telegram":
+            self.action_open_telegram_setup()
         elif key in VIEW_ORDER:
             self.switch_view(cast(ViewId, key))
 
@@ -1111,6 +1131,8 @@ class PashasJobAgentApp(App[None]):
             self.notify("Local health checks completed")
         elif bid == "btn-switch-model":
             self.action_open_model_picker()
+        elif bid in {"btn-setup-telegram-prof", "btn-setup-telegram-deliv", "btn-setup-telegram-doc"}:
+            self.action_open_telegram_setup()
         elif bid == "btn-doc-network":
             self.action_doctor_network()
         elif bid == "btn-env-save":
@@ -1755,6 +1777,15 @@ class PashasJobAgentApp(App[None]):
                 self.notify(f"Switched to {model_id} ({provider})")
 
         self.push_screen(ModelPickerModal(self.backend), _on_selected)
+
+    def action_open_telegram_setup(self) -> None:
+        def _on_saved(saved: bool | None) -> None:
+            if saved:
+                self._refresh_all_views()
+                self.set_status_pill("Telegram configured", level="ok")
+                self.notify("Telegram bot settings saved!")
+
+        self.push_screen(TelegramSetupModal(self.backend), _on_saved)
 
     # ------------------------------------------------------------------
     # Schedule Generator

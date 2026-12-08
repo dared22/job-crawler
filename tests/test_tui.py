@@ -489,3 +489,101 @@ def test_tui_worker_errors_stay_inline_without_crashing(tmp_path: Path) -> None:
             assert app.screen.query_one("#cv-run", Button).disabled is False
 
     asyncio.run(_run())
+
+
+def test_tui_telegram_guided_setup_detect_and_test(tmp_path: Path) -> None:
+    import httpx
+    from job_crawler.config.secrets import load_secrets
+
+    backend, _run_calls, _deliver_calls = _setup_workspace(tmp_path)
+    sent_payloads: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/getMe"):
+            return httpx.Response(200, json={"ok": True, "result": {"username": "pashas_job_bot"}})
+        if request.url.path.endswith("/getUpdates"):
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "result": [
+                        {
+                            "update_id": 1,
+                            "message": {
+                                "chat": {"id": 987654321, "first_name": "Pasha"},
+                                "text": "/start",
+                            },
+                        }
+                    ],
+                },
+            )
+        if request.url.path.endswith("/sendMessage"):
+            import json as _json
+
+            sent_payloads.append(_json.loads(request.content.decode("utf-8")))
+            return httpx.Response(200, json={"ok": True, "result": {"message_id": 42}})
+        return httpx.Response(404)
+
+    # Test backend helpers directly with mocked HTTP transport (zero live calls)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        bot_user, chat_id, msg = backend.detect_telegram_chat("123456:SECRET_TOK", client=client)
+        assert bot_user == "pashas_job_bot"
+        assert chat_id == "987654321"
+        assert "@pashas_job_bot" in msg
+
+        ping_msg = backend.send_telegram_test_message(
+            bot_token="123456:SECRET_TOK",
+            chat_id=chat_id,
+            client=client,
+        )
+        assert "987654321" in ping_msg
+        assert sent_payloads[0]["chat_id"] == "987654321"
+
+    # Error path must never leak bot token
+    def fail_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"ok": False, "description": "Unauthorized"})
+
+    with httpx.Client(transport=httpx.MockTransport(fail_handler)) as client:
+        with pytest.raises(RuntimeError) as exc_info:
+            backend.detect_telegram_chat("999999:NEVER_LEAK_THIS", client=client)
+        assert "NEVER_LEAK_THIS" not in str(exc_info.value)
+
+    # Test TelegramSetupModal UI flow in Textual pilot (monkeypatching backend methods)
+    backend.detect_telegram_chat = lambda _tok=None, **_kw: (  # type: ignore[method-assign]
+        "pashas_job_bot",
+        "987654321",
+        "Connected to @pashas_job_bot — detected Chat ID 987654321 (Pasha).",
+    )
+    backend.send_telegram_test_message = lambda **_kw: "Test message sent to Chat ID 987654321!"  # type: ignore[method-assign]
+
+    async def _run() -> None:
+        app = PashasJobAgentApp(backend=backend)
+        async with app.run_test(size=(120, 38)) as pilot:
+            # Typing "telegram" in Home quick bar opens TelegramSetupModal
+            app.query_one("#home-search-input", Input).value = "telegram"
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+
+            guide_txt = str(app.screen.query_one("#tg-guide", Static).render())
+            assert "@BotFather" in guide_txt
+            assert "/newbot" in guide_txt
+            assert "/start" in guide_txt
+
+            app.screen.query_one("#tg-bot-token", Input).value = "123456:TEST_BOT_TOKEN"
+            app.screen.query_one("#tg-detect", Button).press()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert app.screen.query_one("#tg-chat-id", Input).value == "987654321"
+
+            app.screen.query_one("#tg-save-test", Button).press()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+
+            loaded = load_secrets(paths=backend.paths, env={}, home=tmp_path)
+            assert loaded.get_telegram_bot_token() == "123456:TEST_BOT_TOKEN"
+            assert loaded.telegram_chat_id == "987654321"
+            assert loaded.has_telegram is True
+            assert stat.S_IMODE(os.stat(backend.paths.config_env_path).st_mode) == 0o600
+
+    asyncio.run(_run())
