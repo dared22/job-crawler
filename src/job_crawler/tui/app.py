@@ -77,8 +77,10 @@ from job_crawler.tui.theme import (
     APP_CSS,
     CORAL_ERROR,
     CYAN_ACCENT,
+    FG_DIM,
     FG_MUTED,
     FG_PRIMARY,
+    FG_SECONDARY,
     MINT_SUCCESS,
     ORCHID_ACCENT,
     PASHAS_THEME,
@@ -225,20 +227,21 @@ class PashasJobAgentApp(App[None]):
         self._digest_view_mode: bool = False
 
     def compose(self) -> ComposeResult:
-        # Floating OpenCode-style top-right status pill
-        with Horizontal(id="status-pill"):
-            yield Static(self._idle_status_text(), id="status-pill-box")
-
-        # Sleek compact navigation header
+        # Unified single-row top navigation bar with brand wordmark, view tabs, and live status
         with Horizontal(id="top-nav"):
-            yield Static("◆ PashasJobAgent", id="nav-brand")
-            for idx, view_id in enumerate(VIEW_ORDER, start=1):
-                classes = "nav-btn -active" if view_id == "home" else "nav-btn"
-                yield Button(
-                    f"{idx} {VIEW_LABELS[view_id]}",
-                    id=f"nav-{view_id}",
-                    classes=classes,
-                )
+            yield Static(
+                f"[bold {FG_PRIMARY}]Pashas[/][bold {PINK_PRIMARY}]JobAgent[/]",
+                id="nav-brand",
+            )
+            with Horizontal(id="nav-tabs"):
+                for idx, view_id in enumerate(VIEW_ORDER, start=1):
+                    classes = "nav-btn -active" if view_id == "home" else "nav-btn"
+                    yield Button(
+                        f"{idx} {VIEW_LABELS[view_id]}",
+                        id=f"nav-{view_id}",
+                        classes=classes,
+                    )
+            yield Static(self._idle_status_text(), id="status-pill-box")
 
         # Main zero-flicker view switcher
         with ContentSwitcher(initial="view-home", id="main-switcher"):
@@ -251,14 +254,14 @@ class PashasJobAgentApp(App[None]):
             yield from self._compose_schedule_view()
 
         yield Static(
-            f"[bold {PINK_PRIMARY}]PashasJobAgent[/] [#7C7F93]v{__version__}[/]  │  "
-            "[bold #F4F4F8]1–7[/] [#7C7F93]views[/]  "
-            "[bold #F4F4F8]tab[/] [#7C7F93]next[/]  "
-            "[bold #F4F4F8]ctrl+p[/] [#7C7F93]commands[/]  "
-            "[bold #F4F4F8]m[/] [#7C7F93]model[/]  "
-            "[bold #F4F4F8]r[/] [#7C7F93]run[/]  "
-            "[bold #F4F4F8]?[/] [#7C7F93]help[/]  "
-            "[bold #F4F4F8]ctrl+q[/] [#7C7F93]quit[/]",
+            f"[bold {PINK_PRIMARY}]PashasJobAgent[/] [{FG_DIM}]v{__version__}[/]  [{FG_DIM}]|[/]  "
+            f"[bold {FG_PRIMARY}]1-7[/] [{FG_MUTED}]views[/]   "
+            f"[bold {FG_PRIMARY}]tab[/] [{FG_MUTED}]next[/]   "
+            f"[bold {FG_PRIMARY}]ctrl+p[/] [{FG_MUTED}]commands[/]   "
+            f"[bold {FG_PRIMARY}]m[/] [{FG_MUTED}]model[/]   "
+            f"[bold {FG_PRIMARY}]r[/] [{FG_MUTED}]run[/]   "
+            f"[bold {FG_PRIMARY}]?[/] [{FG_MUTED}]help[/]   "
+            f"[bold {FG_PRIMARY}]ctrl+q[/] [{FG_MUTED}]quit[/]",
             id="bottom-bar",
         )
 
@@ -266,20 +269,18 @@ class PashasJobAgentApp(App[None]):
         with Vertical(id="view-home"):
             with Vertical(id="home-hero"):
                 yield Static(render_brand_logo(100), id="home-logo")
-                with Vertical(id="home-command-card"):
-                    yield Input(
-                        placeholder='Search jobs or type a command... "run", "finn", "sources", "doctor"',
-                        id="home-search-input",
-                    )
-                    yield Static(self._render_home_meta_bar(), id="home-meta-bar")
                 yield Static(
-                    "[bold #F4F4F8]tab[/] [#7C7F93]views[/]   "
-                    "[bold #F4F4F8]ctrl+p[/] [#7C7F93]commands[/]   "
-                    "[bold #F4F4F8]m[/] [#7C7F93]model[/]   "
-                    "[bold #F4F4F8]r[/] [#7C7F93]run crawl[/]   "
-                    "[bold #F4F4F8]?[/] [#7C7F93]help[/]",
-                    id="home-hints",
+                    "Automated job discovery, LLM scoring, and digest delivery",
+                    id="home-subtitle",
                 )
+                with Vertical(id="home-command-card"):
+                    with Horizontal(id="home-search-row"):
+                        yield Static("›", id="home-search-prompt")
+                        yield Input(
+                            placeholder='Search jobs or run a command (e.g. "run", "finn", "deepseek", "doctor")',
+                            id="home-search-input",
+                        )
+                    yield Static(self._render_home_meta_bar(), id="home-meta-bar")
                 with Vertical(id="home-results-panel"):
                     yield ListView(id="home-results-list")
                 yield Static(self._render_home_quick_stats(), id="home-quick-stats")
@@ -287,28 +288,28 @@ class PashasJobAgentApp(App[None]):
     def _compose_discover_view(self) -> ComposeResult:
         with Vertical(id="view-discover", classes="view-container"):
             with Horizontal(classes="view-header"):
-                yield Static("◆ Discover & Results", classes="view-title")
+                yield Static("Discover", classes="view-title")
                 with Horizontal(classes="toolbar"):
-                    yield Button("▶ Run Crawl", id="btn-run-full", variant="primary")
-                    yield Button("◎ Dry Run", id="btn-run-dry")
-                    yield Button("✉ Deliver", id="btn-run-deliver")
-                    yield Button("Digest / Detail", id="btn-toggle-digest")
+                    yield Button("Dry Run", id="btn-run-dry")
+                    yield Button("Deliver", id="btn-run-deliver")
+                    yield Button("Digest", id="btn-toggle-digest")
                     yield Button("Open URL", id="btn-open-url")
+                    yield Button("Run Crawl", id="btn-run-full", variant="primary")
 
             with Horizontal(classes="field-row"):
                 yield Input(
-                    placeholder="Filter jobs by title, company, country, source, or track...",
+                    placeholder="Filter jobs by title, company, location, source, or track...",
                     id="discover-filter",
                     classes="field-input",
                 )
-                yield Static("  Max LLM:", classes="switch-label")
+                yield Static("Max LLM", classes="field-sub-label")
                 yield Input(
                     value="",
                     placeholder="auto",
                     id="discover-max-ext",
-                    classes="field-input",
+                    classes="field-input-xs",
                 )
-                yield Static("  Terminal only:", classes="switch-label")
+                yield Static("Terminal only", classes="field-sub-label")
                 yield Switch(value=False, id="discover-terminal-only")
 
             with Horizontal(classes="split-horizontal"):
@@ -316,7 +317,7 @@ class PashasJobAgentApp(App[None]):
                     yield DataTable(id="discover-table", cursor_type="row")
                 with VerticalScroll(classes="split-right detail-scroll"):
                     yield Static(
-                        f"[#7C7F93]Select a job row or press [bold {PINK_PRIMARY}]▶ Run Crawl[/] "
+                        f"[{FG_MUTED}]Select a job row or press [bold {PINK_PRIMARY}]Run Crawl[/] "
                         "to discover fresh roles.[/]",
                         id="discover-detail",
                     )
@@ -326,173 +327,184 @@ class PashasJobAgentApp(App[None]):
     def _compose_sources_view(self) -> ComposeResult:
         with VerticalScroll(id="view-sources", classes="view-container"):
             with Horizontal(classes="view-header"):
-                yield Static("◆ Sources Manager (sources.yaml)", classes="view-title")
+                yield Static("Sources Manager  [dim](sources.yaml)[/]", classes="view-title")
                 with Horizontal(classes="toolbar"):
                     yield Button("Reload", id="btn-sources-reload")
                     yield Button("Save sources.yaml", id="btn-sources-save", variant="primary")
 
-            # FINN.no card
-            with Vertical(classes="accent-card"):
-                yield Static("FINN.no — Norway Public Job Search", classes="section-heading")
-                with Horizontal(classes="switch-row"):
-                    yield Static("Enabled", classes="switch-label")
-                    yield Switch(value=True, id="src-finn-enabled")
-                with Horizontal(classes="field-row"):
-                    yield Static("Country (ISO-2)", classes="field-label")
-                    yield Input(value="NO", id="src-finn-country", classes="field-input")
-                with Horizontal(classes="field-row"):
-                    yield Static("Search Queries (CSV)", classes="field-label")
-                    yield Input(
-                        placeholder="Leave blank to auto-derive from your profile tracks",
-                        id="src-finn-queries",
-                        classes="field-input",
-                    )
-                with Horizontal(classes="field-row"):
-                    yield Static("Max Queries / Pages", classes="field-label")
-                    yield Input(value="6", id="src-finn-max-queries", classes="field-input")
-                    yield Input(value="1", id="src-finn-max-pages", classes="field-input")
+            # Row 1: Primary Nordic boards + Web Search
+            with Horizontal(classes="grid-row"):
+                with Vertical(classes="grid-col-wide"):
+                    with Vertical(classes="accent-card"):
+                        with Horizontal(classes="card-header"):
+                            yield Static("FINN.no  [dim]Norway public job search[/]", classes="section-heading")
+                            yield Static("Enabled", classes="switch-label")
+                            yield Switch(value=True, id="src-finn-enabled")
+                        with Horizontal(classes="field-row"):
+                            yield Static("Country (ISO-2)", classes="field-label")
+                            yield Input(value="NO", id="src-finn-country", classes="field-input-xs")
+                            yield Static("Max queries", classes="field-sub-label")
+                            yield Input(value="6", id="src-finn-max-queries", classes="field-input-xs")
+                            yield Static("Pages", classes="field-sub-label")
+                            yield Input(value="1", id="src-finn-max-pages", classes="field-input-xs")
+                        with Horizontal(classes="field-row-tight"):
+                            yield Static("Search queries", classes="field-label")
+                            yield Input(
+                                placeholder="Comma-separated (blank auto-derives from profile tracks)",
+                                id="src-finn-queries",
+                                classes="field-input",
+                            )
 
-            # Bindeleddet card
-            with Vertical(classes="card"):
-                yield Static("Bindeleddet.no — NTNU Early-Career Board", classes="section-heading")
-                with Horizontal(classes="switch-row"):
-                    yield Static("Enabled", classes="switch-label")
-                    yield Switch(value=True, id="src-bind-enabled")
+                with Vertical(classes="grid-col-narrow"):
+                    with Vertical(classes="card"):
+                        with Horizontal(classes="card-header"):
+                            yield Static("Bindeleddet.no  [dim]NTNU[/]", classes="section-heading")
+                            yield Static("Enabled", classes="switch-label")
+                            yield Switch(value=True, id="src-bind-enabled")
+                        with Horizontal(classes="card-header"):
+                            yield Static("Brave Search  [dim]Web[/]", classes="section-heading")
+                            yield Static("Enabled", classes="switch-label")
+                            yield Switch(value=True, id="src-brave-enabled")
+                        with Horizontal(classes="field-row-tight"):
+                            yield Static("Queries", classes="switch-label")
+                            yield Input(value="12", id="src-brave-max-queries", classes="field-input-xs")
+                            yield Static("Per query", classes="field-sub-label")
+                            yield Input(value="10", id="src-brave-max-results", classes="field-input-xs")
 
-            # Greenhouse card
-            with Vertical(classes="card"):
-                with Horizontal(classes="view-header"):
-                    yield Static("Greenhouse ATS Boards", classes="section-heading")
-                    with Horizontal(classes="toolbar"):
-                        yield Switch(value=True, id="src-gh-enabled")
-                        yield Button("+ Add Board", id="btn-gh-add")
-                        yield Button("Remove Selected", id="btn-gh-remove")
-                yield DataTable(id="src-gh-table", cursor_type="row")
+            # Row 2: Greenhouse & Lever ATS boards side by side
+            with Horizontal(classes="grid-row"):
+                with Vertical(classes="grid-col-left"):
+                    with Vertical(classes="card"):
+                        with Horizontal(classes="card-header"):
+                            yield Static("Greenhouse ATS", classes="section-heading")
+                            with Horizontal(classes="toolbar"):
+                                yield Switch(value=True, id="src-gh-enabled")
+                                yield Button("+ Add", id="btn-gh-add")
+                                yield Button("Remove", id="btn-gh-remove")
+                        yield DataTable(id="src-gh-table", cursor_type="row", classes="embedded-table")
 
-            # Lever card
-            with Vertical(classes="card"):
-                with Horizontal(classes="view-header"):
-                    yield Static("Lever ATS Boards", classes="section-heading")
-                    with Horizontal(classes="toolbar"):
-                        yield Switch(value=True, id="src-lever-enabled")
-                        yield Button("+ Add Board", id="btn-lever-add")
-                        yield Button("Remove Selected", id="btn-lever-remove")
-                yield DataTable(id="src-lever-table", cursor_type="row")
+                with Vertical(classes="grid-col-right"):
+                    with Vertical(classes="card"):
+                        with Horizontal(classes="card-header"):
+                            yield Static("Lever ATS", classes="section-heading")
+                            with Horizontal(classes="toolbar"):
+                                yield Switch(value=True, id="src-lever-enabled")
+                                yield Button("+ Add", id="btn-lever-add")
+                                yield Button("Remove", id="btn-lever-remove")
+                        yield DataTable(id="src-lever-table", cursor_type="row", classes="embedded-table")
 
-            # Brave Search card
+            # Row 3: LinkedIn staging compact strip
             with Vertical(classes="card"):
-                yield Static("Brave Web Search (optional API key)", classes="section-heading")
-                with Horizontal(classes="switch-row"):
-                    yield Static("Enabled", classes="switch-label")
-                    yield Switch(value=True, id="src-brave-enabled")
-                with Horizontal(classes="field-row"):
-                    yield Static("Max Queries / Results", classes="field-label")
-                    yield Input(value="12", id="src-brave-max-queries", classes="field-input")
-                    yield Input(value="10", id="src-brave-max-results", classes="field-input")
-
-            # LinkedIn staging card
-            with Vertical(classes="card"):
-                yield Static("LinkedIn Staging (local JSON)", classes="section-heading")
-                with Horizontal(classes="switch-row"):
+                with Horizontal(classes="card-header"):
+                    yield Static("LinkedIn Staging  [dim]Local JSON candidates file[/]", classes="section-heading")
                     yield Static("Enabled", classes="switch-label")
                     yield Switch(value=False, id="src-li-enabled")
-                with Horizontal(classes="field-row"):
-                    yield Static("Path / Max Age (h)", classes="field-label")
+                with Horizontal(classes="field-row-tight"):
+                    yield Static("Staging path", classes="field-label")
                     yield Input(
                         value="state/linkedin_candidates.json",
                         id="src-li-path",
                         classes="field-input",
                     )
-                    yield Input(value="24", id="src-li-max-age", classes="field-input")
+                    yield Static("Max age (h)", classes="field-sub-label")
+                    yield Input(value="24", id="src-li-max-age", classes="field-input-xs")
 
     def _compose_profile_view(self) -> ComposeResult:
         with VerticalScroll(id="view-profile", classes="view-container"):
             with Horizontal(classes="view-header"):
-                yield Static("◆ Profile, Tracks & Onboarding (profile.yaml)", classes="view-title")
+                yield Static("Profile & Role Tracks  [dim](profile.yaml)[/]", classes="view-title")
                 with Horizontal(classes="toolbar"):
-                    yield Button("✦ CV Onboarding", id="btn-cv-onboarding")
+                    yield Button("CV Onboarding", id="btn-cv-onboarding")
                     yield Button("Reload", id="btn-profile-reload")
                     yield Button("Save profile.yaml", id="btn-profile-save", variant="primary")
 
-            with Vertical(classes="accent-card"):
-                yield Static("Candidate & Target Markets", classes="section-heading")
-                with Horizontal(classes="field-row"):
-                    yield Static("Name", classes="field-label")
-                    yield Input(placeholder="Optional", id="prof-name", classes="field-input")
-                with Horizontal(classes="field-row"):
-                    yield Static("Summary", classes="field-label")
-                    yield Input(id="prof-summary", classes="field-input")
-                with Horizontal(classes="field-row"):
-                    yield Static("Primary Countries", classes="field-label")
-                    yield Input(
-                        placeholder="NO, NL, CH, IE",
-                        id="prof-primary-countries",
-                        classes="field-input",
-                    )
-                with Horizontal(classes="field-row"):
-                    yield Static("Secondary Countries", classes="field-label")
-                    yield Input(
-                        placeholder="UK, DE, SE",
-                        id="prof-secondary-countries",
-                        classes="field-input",
-                    )
-                with Horizontal(classes="field-row"):
-                    yield Static("Preferred Cities", classes="field-label")
-                    yield Input(
-                        placeholder="oslo, amsterdam, zurich, dublin",
-                        id="prof-cities",
-                        classes="field-input",
-                    )
-                with Horizontal(classes="field-row"):
-                    yield Static("Seniority Targets", classes="field-label")
-                    yield Input(
-                        placeholder="internship, graduate, junior",
-                        id="prof-seniority",
-                        classes="field-input",
-                    )
-                with Horizontal(classes="field-row"):
-                    yield Static("Default Delivery", classes="field-label")
-                    yield Select(
-                        [("Telegram", "telegram"), ("Terminal", "terminal")],
-                        value="telegram",
-                        allow_blank=False,
-                        id="prof-delivery",
-                    )
-                    yield Static("  Max Results / Co:", classes="switch-label")
-                    yield Input(value="12", id="prof-max-results", classes="field-input")
-                    yield Input(value="2", id="prof-max-company", classes="field-input")
+            with Horizontal(classes="grid-row"):
+                with Vertical(classes="grid-col-wide"):
+                    with Vertical(classes="accent-card"):
+                        yield Static("Candidate & Target Markets", classes="section-heading")
+                        with Horizontal(classes="field-row"):
+                            yield Static("Name", classes="field-label")
+                            yield Input(placeholder="Optional", id="prof-name", classes="field-input")
+                        with Horizontal(classes="field-row"):
+                            yield Static("Summary", classes="field-label")
+                            yield Input(id="prof-summary", classes="field-input")
+                        with Horizontal(classes="field-row"):
+                            yield Static("Primary countries", classes="field-label")
+                            yield Input(
+                                placeholder="NO, NL, CH, IE",
+                                id="prof-primary-countries",
+                                classes="field-input",
+                            )
+                        with Horizontal(classes="field-row"):
+                            yield Static("Secondary countries", classes="field-label")
+                            yield Input(
+                                placeholder="UK, DE, SE",
+                                id="prof-secondary-countries",
+                                classes="field-input",
+                            )
+                        with Horizontal(classes="field-row"):
+                            yield Static("Preferred cities", classes="field-label")
+                            yield Input(
+                                placeholder="oslo, amsterdam, zurich, dublin",
+                                id="prof-cities",
+                                classes="field-input",
+                            )
+                        with Horizontal(classes="field-row-tight"):
+                            yield Static("Seniority targets", classes="field-label")
+                            yield Input(
+                                placeholder="internship, graduate, junior",
+                                id="prof-seniority",
+                                classes="field-input",
+                            )
+
+                with Vertical(classes="grid-col-narrow"):
+                    with Vertical(classes="card"):
+                        yield Static("Delivery, Limits & Hard Gates", classes="section-heading")
+                        with Horizontal(classes="field-row"):
+                            yield Static("Delivery", classes="field-label-sm")
+                            yield Select(
+                                [("Telegram", "telegram"), ("Terminal", "terminal")],
+                                value="telegram",
+                                allow_blank=False,
+                                id="prof-delivery",
+                            )
+                        with Horizontal(classes="field-row"):
+                            yield Static("Max results", classes="field-label-sm")
+                            yield Input(value="12", id="prof-max-results", classes="field-input-xs")
+                            yield Static("Per co.", classes="field-sub-label")
+                            yield Input(value="2", id="prof-max-company", classes="field-input-xs")
+                        with Horizontal(classes="field-row"):
+                            yield Static("Max years", classes="field-label-sm")
+                            yield Input(value="3", id="prof-max-years", classes="field-input-xs")
+                            yield Static("Stale d.", classes="field-sub-label")
+                            yield Input(value="45", id="prof-max-stale", classes="field-input-xs")
+                        with Horizontal(classes="switch-row"):
+                            yield Static("Allow PhD required", classes="switch-label-fixed")
+                            yield Switch(value=False, id="prof-allow-phd")
+                        with Horizontal(classes="switch-row"):
+                            yield Static("Allow clearance", classes="switch-label-fixed")
+                            yield Switch(value=False, id="prof-allow-clearance")
+                        with Horizontal(classes="switch-row"):
+                            yield Static("Exclude senior", classes="switch-label-fixed")
+                            yield Switch(value=True, id="prof-exclude-senior")
 
             with Vertical(classes="card"):
-                yield Static("Hard Eligibility Gates", classes="section-heading")
-                with Horizontal(classes="field-row"):
-                    yield Static("Max Years / Stale Days", classes="field-label")
-                    yield Input(value="3", id="prof-max-years", classes="field-input")
-                    yield Input(value="45", id="prof-max-stale", classes="field-input")
-                with Horizontal(classes="switch-row"):
-                    yield Static("Allow PhD Required", classes="switch-label")
-                    yield Switch(value=False, id="prof-allow-phd")
-                    yield Static("  Allow Clearance", classes="switch-label")
-                    yield Switch(value=False, id="prof-allow-clearance")
-                    yield Static("  Exclude Senior", classes="switch-label")
-                    yield Switch(value=True, id="prof-exclude-senior")
-
-            with Vertical(classes="card"):
-                with Horizontal(classes="view-header"):
+                with Horizontal(classes="card-header"):
                     yield Static("Role Tracks", classes="section-heading")
                     with Horizontal(classes="toolbar"):
                         yield Button("+ Add Track", id="btn-track-add")
                         yield Button("Edit Selected", id="btn-track-edit")
-                        yield Button("Delete Selected", id="btn-track-delete")
+                        yield Button("Delete", id="btn-track-delete")
                 yield DataTable(id="prof-tracks-table", cursor_type="row")
 
     def _compose_deliveries_view(self) -> ComposeResult:
         with Vertical(id="view-deliveries", classes="view-container"):
             with Horizontal(classes="view-header"):
-                yield Static("◆ Deliveries & Digest History", classes="view-title")
+                yield Static("Deliveries & Digest History", classes="view-title")
                 with Horizontal(classes="toolbar"):
-                    yield Button("↻ Retry Pending/Failed", id="btn-deliv-retry", variant="primary")
-                    yield Button("✉ Send Latest", id="btn-deliv-latest")
                     yield Button("Refresh", id="btn-deliv-refresh")
+                    yield Button("Send Latest", id="btn-deliv-latest")
+                    yield Button("Retry Pending", id="btn-deliv-retry", variant="primary")
 
             with Horizontal(classes="split-horizontal"):
                 with Vertical(classes="split-left"):
@@ -503,65 +515,65 @@ class PashasJobAgentApp(App[None]):
     def _compose_doctor_view(self) -> ComposeResult:
         with Vertical(id="view-doctor", classes="view-container"):
             with Horizontal(classes="view-header"):
-                yield Static("◆ Doctor & API Settings (.env)", classes="view-title")
+                yield Static("Doctor & API Settings  [dim](.env)[/]", classes="view-title")
                 with Horizontal(classes="toolbar"):
-                    yield Button("⚡ Switch Model", id="btn-switch-model")
-                    yield Button("✓ Run Local Checks", id="btn-doc-local")
-                    yield Button("🌐 Check Network", id="btn-doc-network", variant="primary")
+                    yield Button("Switch Model", id="btn-switch-model")
+                    yield Button("Local Checks", id="btn-doc-local")
+                    yield Button("Check Network", id="btn-doc-network", variant="primary")
 
             with Horizontal(classes="split-horizontal"):
-                with Vertical(classes="split-left"):
+                with Vertical(classes="split-even-left"):
                     yield DataTable(id="doctor-table", cursor_type="row")
-                with VerticalScroll(classes="split-right card"):
+                with VerticalScroll(classes="split-even-right env-scroll"):
                     yield Static("Credentials & Runtime Settings", classes="section-heading")
-                    yield Static("", id="env-path-label")
-                    with Horizontal(classes="field-row"):
-                        yield Static("OPENAI_MODEL", classes="field-label")
+                    yield Static("", id="env-path-label", classes="section-caption")
+                    with Horizontal(classes="field-row-tight"):
+                        yield Static("Model", classes="field-label-sm")
                         yield Input(
                             placeholder="gpt-4o-mini",
                             id="env-openai-model",
                             classes="field-input",
                         )
-                    with Horizontal(classes="field-row"):
-                        yield Static("OPENAI_BASE_URL", classes="field-label")
+                    with Horizontal(classes="field-row-tight"):
+                        yield Static("Base URL", classes="field-label-sm")
                         yield Input(
                             placeholder="Optional OpenAI-compatible URL",
                             id="env-openai-base",
                             classes="field-input",
                         )
-                    with Horizontal(classes="field-row"):
-                        yield Static("OPENAI_API_KEY", classes="field-label")
+                    with Horizontal(classes="field-row-tight"):
+                        yield Static("OpenAI key", classes="field-label-sm")
                         yield Input(
                             placeholder="Leave blank to keep existing key",
                             password=True,
                             id="env-openai-key",
                             classes="field-input",
                         )
-                    with Horizontal(classes="field-row"):
-                        yield Static("OPENROUTER_API_KEY", classes="field-label")
+                    with Horizontal(classes="field-row-tight"):
+                        yield Static("OpenRouter key", classes="field-label-sm")
                         yield Input(
-                            placeholder="sk-or-v1-... (DeepSeek, Qwen, Kimi, GLM)",
+                            placeholder="sk-or-v1-... (DeepSeek, Qwen, Kimi)",
                             password=True,
                             id="env-openrouter-key",
                             classes="field-input",
                         )
-                    with Horizontal(classes="field-row"):
-                        yield Static("TELEGRAM_BOT_TOKEN", classes="field-label")
+                    with Horizontal(classes="field-row-tight"):
+                        yield Static("Telegram token", classes="field-label-sm")
                         yield Input(
                             placeholder="Leave blank to keep existing token",
                             password=True,
                             id="env-tg-token",
                             classes="field-input",
                         )
-                    with Horizontal(classes="field-row"):
-                        yield Static("TELEGRAM_CHAT_ID", classes="field-label")
+                    with Horizontal(classes="field-row-tight"):
+                        yield Static("Telegram chat", classes="field-label-sm")
                         yield Input(
                             placeholder="Numeric chat or channel ID",
                             id="env-tg-chat",
                             classes="field-input",
                         )
-                    with Horizontal(classes="field-row"):
-                        yield Static("BRAVE_API_KEY", classes="field-label")
+                    with Horizontal(classes="field-row-tight"):
+                        yield Static("Brave API key", classes="field-label-sm")
                         yield Input(
                             placeholder="Optional Brave Search API key",
                             password=True,
@@ -569,28 +581,29 @@ class PashasJobAgentApp(App[None]):
                             classes="field-input",
                         )
                     with Horizontal(classes="modal-actions"):
-                        yield Button("Save to .env (chmod 600)", id="btn-env-save", variant="primary")
+                        yield Button("Save to .env (0600)", id="btn-env-save", variant="primary")
 
     def _compose_schedule_view(self) -> ComposeResult:
         with Vertical(id="view-schedule", classes="view-container"):
             with Horizontal(classes="view-header"):
-                yield Static("◆ Schedule Automation Generator", classes="view-title")
+                yield Static("Schedule Automation", classes="view-title")
                 with Horizontal(classes="toolbar"):
-                    yield Button("Cron", id="btn-sched-cron", variant="primary")
-                    yield Button("macOS launchd", id="btn-sched-launchd")
-                    yield Button("Copy Snippet", id="btn-sched-copy")
+                    with Horizontal(classes="seg-group"):
+                        yield Button("Cron", id="btn-sched-cron", variant="primary", classes="seg-btn")
+                        yield Button("macOS launchd", id="btn-sched-launchd", classes="seg-btn")
+                    yield Button("Copy Snippet", id="btn-sched-copy", variant="primary")
 
             with Horizontal(classes="field-row"):
-                yield Static("Cron Expression", classes="field-label")
+                yield Static("Cron expression", classes="field-label")
                 yield Input(
                     value="0 8 * * 1",
                     placeholder="minute hour day month weekday (e.g. 0 8 * * 1)",
                     id="sched-cron-input",
                     classes="field-input",
                 )
-                yield Button("Generate", id="btn-sched-generate")
+                yield Button("Generate", id="btn-sched-generate", classes="inline-btn")
 
-            with VerticalScroll(classes="detail-scroll"):
+            with VerticalScroll(classes="code-scroll"):
                 yield Static("", id="sched-output")
 
     # ------------------------------------------------------------------
@@ -603,7 +616,7 @@ class PashasJobAgentApp(App[None]):
 
         # Initialize table columns once
         discover_tbl = self.query_one("#discover-table", DataTable)
-        discover_tbl.add_columns("Score", "Title", "Company", "Loc", "Source", "Track", "Status")
+        discover_tbl.add_columns("Score", "Title", "Company", "Loc", "Source", "Status")
 
         gh_tbl = self.query_one("#src-gh-table", DataTable)
         gh_tbl.add_columns("Slug", "Company", "Country", "Enabled")
@@ -621,15 +634,34 @@ class PashasJobAgentApp(App[None]):
         doc_tbl.add_columns("Check", "Status", "Details")
 
         self._refresh_all_views()
-        self._update_logo_for_width(self.size.width)
+        self._update_responsive_layout(self.size.width)
         self.query_one("#home-search-input", Input).focus()
 
     def on_resize(self, event: events.Resize) -> None:
-        self._update_logo_for_width(event.size.width)
+        self._update_responsive_layout(event.size.width)
 
-    def _update_logo_for_width(self, width: int) -> None:
+    def _update_responsive_layout(self, width: int) -> None:
+        compact_labels: dict[ViewId, str] = {
+            "home": "Home",
+            "discover": "Disc",
+            "sources": "Src",
+            "profile": "Prof",
+            "deliveries": "Deliv",
+            "doctor": "Doc",
+            "schedule": "Sched",
+        }
         try:
             self.query_one("#home-logo", Static).update(render_brand_logo(width))
+            brand = self.query_one("#nav-brand", Static)
+            if width < 114:
+                brand.update(f"[bold {PINK_PRIMARY}]PJA[/]")
+            else:
+                brand.update(f"[bold {FG_PRIMARY}]Pashas[/][bold {PINK_PRIMARY}]JobAgent[/]")
+            use_compact = width < 108
+            for idx, view_id in enumerate(VIEW_ORDER, start=1):
+                btn = self.query_one(f"#nav-{view_id}", Button)
+                label = compact_labels[view_id] if use_compact else VIEW_LABELS[view_id]
+                btn.label = f"{idx} {label}"
         except Exception:
             pass
 
@@ -638,7 +670,7 @@ class PashasJobAgentApp(App[None]):
         if snap.profile is None:
             return f"Setup needed · v{__version__}"
         src_count = len(snap.enabled_source_names)
-        return f"Ready · {src_count} sources · v{__version__}"
+        return f"Ready · {src_count} sources"
 
     def set_status_pill(
         self,
@@ -656,23 +688,18 @@ class PashasJobAgentApp(App[None]):
         snap = self.snapshot
         model = snap.secrets.openai_model or "gpt-4o-mini"
         provider = snap.secrets.effective_llm_provider()
-        key_warn = "" if snap.secrets.has_llm else f"  ·  [{CORAL_ERROR}]No {provider} key[/]"
+        key_warn = "" if snap.secrets.has_llm else f"  [{CORAL_ERROR}]No {provider} key[/]"
         channel = (
             snap.profile.delivery.default_channel.title()
             if snap.profile is not None
             else "Terminal"
         )
-        sources_summary = (
-            " + ".join(snap.enabled_source_names[:3])
-            + (f" +{len(snap.enabled_source_names) - 3}" if len(snap.enabled_source_names) > 3 else "")
-            if snap.enabled_source_names
-            else "No sources configured"
-        )
+        src_count = len(snap.enabled_source_names)
+        sources_summary = f"{src_count} active sources" if src_count else "No sources"
         return (
-            f"[bold {PINK_PRIMARY}]Discover[/]  ·  "
-            f"[{CYAN_ACCENT}]{model}[/] [{FG_MUTED}]{provider}[/]  ·  "
-            f"[{AMBER_WARNING}]{channel}[/]  ·  "
-            f"[{MINT_SUCCESS}]{sources_summary}[/]{key_warn}"
+            f"[{CYAN_ACCENT}]{model}[/] [{FG_DIM}]via[/] [{FG_SECONDARY}]{provider}[/]  "
+            f"[{FG_DIM}]·[/]  [{AMBER_WARNING}]{channel}[/]  "
+            f"[{FG_DIM}]·[/]  [{MINT_SUCCESS}]{sources_summary}[/]{key_warn}"
         )
 
     def _render_home_quick_stats(self) -> str:
@@ -686,12 +713,12 @@ class PashasJobAgentApp(App[None]):
         )
         pending = sum(1 for d in snap.deliveries if d.status != "delivered")
         pending_str = (
-            f"  ·  [{AMBER_WARNING}]{pending} pending delivery[/]" if pending else ""
+            f"  [{FG_DIM}]·[/]  [{AMBER_WARNING}]{pending} pending delivery[/]" if pending else ""
         )
         return (
-            f"[{FG_MUTED}]Tracks:[/] [{FG_PRIMARY}]{tracks_count}[/]  ·  "
-            f"[{FG_MUTED}]Markets:[/] [{CYAN_ACCENT}]{countries}[/]  ·  "
-            f"[{FG_MUTED}]Tracked jobs:[/] [{FG_PRIMARY}]{len(all_jobs)}[/]"
+            f"[{FG_MUTED}]Tracks[/] [bold {FG_PRIMARY}]{tracks_count}[/]  [{FG_DIM}]·[/]  "
+            f"[{FG_MUTED}]Markets[/] [{CYAN_ACCENT}]{countries}[/]  [{FG_DIM}]·[/]  "
+            f"[{FG_MUTED}]Tracked jobs[/] [bold {FG_PRIMARY}]{len(all_jobs)}[/]"
             f"{pending_str}"
         )
 
@@ -845,64 +872,64 @@ class PashasJobAgentApp(App[None]):
             _HomeSuggestion(
                 "action",
                 "run",
-                "▶ Run Discovery Crawl",
-                "Fetch FINN.no, Bindeleddet, ATS & Brave, verify pages, score & deliver",
+                "Run discovery crawl",
+                "Fetch sources, score roles, and send digest",
                 "run crawl start discover fetch jobs",
             ),
             _HomeSuggestion(
                 "action",
                 "dry",
-                "◎ Run Dry-Run Preview",
-                "Run full discovery & scoring without touching ledger or sending Telegram",
+                "Run dry-run preview",
+                "Score listings without saving or sending",
                 "dry preview test simulate crawl",
             ),
             _HomeSuggestion(
                 "action",
                 "model",
-                "◈ Switch LLM Model (DeepSeek, Qwen, Kimi, GLM, OpenAI)",
-                "Pick Chinese / OpenRouter / OpenAI models & configure OPENROUTER_API_KEY",
+                "Switch LLM model",
+                "Pick DeepSeek, Qwen, Kimi, GLM, or OpenAI",
                 "model switch llm openrouter deepseek qwen kimi glm minimax china gpt claude gemini",
             ),
             _HomeSuggestion(
                 "action",
                 "sources",
-                "⚡ Sources Manager",
-                "Toggle FINN.no, Bindeleddet, Greenhouse, Lever, Brave & edit queries",
+                "Sources manager",
+                "Configure FINN.no, Bindeleddet, ATS & Brave",
                 "sources finn bindeleddet greenhouse lever brave linkedin boards",
             ),
             _HomeSuggestion(
                 "action",
                 "profile",
-                "◆ Profile & Role Tracks",
-                "Edit tracks, target countries, seniority, hard gates",
+                "Profile & role tracks",
+                "Edit countries, seniority, gates & tracks",
                 "profile tracks countries seniority gates keywords",
             ),
             _HomeSuggestion(
                 "action",
                 "cv",
-                "✦ CV Onboarding Wizard",
-                "Analyze your CV (.pdf/.md/.txt) to generate tracks & sources",
+                "CV onboarding wizard",
+                "Generate tracks and sources from your CV",
                 "cv onboard init wizard resume pdf",
             ),
             _HomeSuggestion(
                 "action",
                 "deliveries",
-                "✉ Deliveries & Digest History",
-                "View past digests, outbox status & retry Telegram sends",
+                "Deliveries & history",
+                "Inspect digests and retry Telegram chunks",
                 "deliveries telegram digest retry history outbox",
             ),
             _HomeSuggestion(
                 "action",
                 "doctor",
-                "✚ Doctor & API Keys (.env)",
-                "Run health/network checks & configure OpenAI / Telegram / Brave keys",
+                "Doctor & API keys",
+                "Run health checks and manage .env keys",
                 "doctor health network env keys settings token openai telegram",
             ),
             _HomeSuggestion(
                 "action",
                 "schedule",
-                "⏱ Schedule Automation",
-                "Generate cron or macOS launchd job snippet",
+                "Schedule automation",
+                "Generate cron or macOS launchd snippets",
                 "schedule cron launchd automation timer",
             ),
         ]
@@ -944,13 +971,13 @@ class PashasJobAgentApp(App[None]):
                         _HomeSuggestion(
                             kind="job",
                             key=job.url,
-                            label=f"💼 {score_str}{job.title}",
+                            label=f"{score_str}{job.title[:26]}",
                             detail=f"{job.company or 'Unknown'} · {job.location or job.country} · {job.source}",
                             keywords="",
                             job=job,
                         )
                     )
-                if len(suggestions) >= 12:
+                if len(suggestions) >= 10:
                     break
 
         self._home_suggestions = suggestions
@@ -969,10 +996,13 @@ class PashasJobAgentApp(App[None]):
 
         for item in suggestions:
             accent = PINK_PRIMARY if item.kind == "action" else CYAN_ACCENT
+            prefix = "▸" if item.kind == "action" else "·"
+            padded_label = f"{item.label[:24]:<24}"
+            detail_trimmed = item.detail[:52]
             list_view.append(
                 ListItem(
                     Static(
-                        f"[bold {accent}]{item.label}[/]  [{FG_MUTED}]{item.detail}[/]"
+                        f"[{accent}]{prefix}[/] [bold {FG_PRIMARY}]{padded_label}[/]  [{FG_MUTED}]{detail_trimmed}[/]"
                     )
                 )
             )
@@ -1123,16 +1153,22 @@ class PashasJobAgentApp(App[None]):
 
         self._displayed_jobs = filtered
         for idx, job in enumerate(filtered):
-            score_txt = str(job.score) if job.score is not None else "—"
-            loc_txt = job.country or job.location or "—"
+            if job.score is not None:
+                sc_color = PINK_PRIMARY if job.score >= 85 else (MINT_SUCCESS if job.score >= 70 else FG_SECONDARY)
+                score_cell: Any = Text(f"{job.score:>3}", style=f"bold {sc_color}")
+            else:
+                score_cell = Text("  -", style=FG_DIM)
+            loc_txt = (job.country or job.location or "-")[:4]
+            st_color = MINT_SUCCESS if job.status in {"matched", "reported"} else (
+                CYAN_ACCENT if job.status == "dry-run" else FG_MUTED
+            )
             table.add_row(
-                score_txt,
-                job.title[:44],
-                (job.company or "—")[:20],
-                loc_txt[:10],
-                (job.source or "—")[:14],
-                (job.lane or "—")[:14],
-                job.status,
+                score_cell,
+                job.title[:26],
+                (job.company or "-")[:12],
+                loc_txt,
+                (job.source or "-")[:11],
+                Text(job.status[:9], style=st_color),
                 key=str(idx),
             )
 
@@ -1164,28 +1200,30 @@ class PashasJobAgentApp(App[None]):
         if job is None:
             detail.update(
                 f"[{FG_MUTED}]No jobs loaded yet.\n\n"
-                f"Press [bold {PINK_PRIMARY}]▶ Run Crawl[/] or [bold]◎ Dry Run[/] to discover fresh jobs.[/]"
+                f"Press [bold {PINK_PRIMARY}]Run Crawl[/] or [bold {FG_PRIMARY}]Dry Run[/] to discover fresh roles.[/]"
             )
             return
 
-        score_str = f"[bold {PINK_PRIMARY}]{job.score}[/]" if job.score is not None else "—"
-        signals_str = ", ".join(job.signals) if job.signals else "—"
+        score_str = f"[bold {PINK_PRIMARY}]{job.score}[/]" if job.score is not None else "-"
+        signals_str = ", ".join(job.signals) if job.signals else "-"
         deadline_str = job.deadline or "Rolling / unspecified"
         why_str = job.why or "No rationale recorded."
         detail.update(
-            f"[bold {PINK_PRIMARY}]{job.title}[/]\n"
-            f"[bold {FG_PRIMARY}]{job.company or 'Unknown company'}[/]  ·  "
+            f"[bold {FG_PRIMARY}]{job.title}[/]\n"
+            f"[{FG_SECONDARY}]{job.company or 'Unknown company'}[/]  [{FG_DIM}]·[/]  "
             f"[{CYAN_ACCENT}]{job.location or job.country or 'Unknown location'}[/]\n\n"
-            f"[{FG_MUTED}]Score:[/]     {score_str}   "
-            f"[{FG_MUTED}]Status:[/] [{MINT_SUCCESS}]{job.status}[/]\n"
-            f"[{FG_MUTED}]Track:[/]     [{ORCHID_ACCENT}]{job.lane or '—'}[/]   "
-            f"[{FG_MUTED}]Seniority:[/] {job.seniority or '—'}\n"
-            f"[{FG_MUTED}]Source:[/]    [{CYAN_ACCENT}]{job.source or '—'}[/]   "
-            f"[{FG_MUTED}]Deadline:[/] {deadline_str}\n"
-            f"[{FG_MUTED}]Signals:[/]   {signals_str}\n\n"
-            f"[bold {PINK_PRIMARY}]Why it matched[/]\n{why_str}\n\n"
-            f"[bold {CYAN_ACCENT}]URL[/]\n[underline {CYAN_ACCENT}]{job.url}[/]\n\n"
-            f"[{FG_MUTED}]Press 'o' or click Open URL to launch in your browser.[/]"
+            f"[{FG_MUTED}]{'Score':<11}[/] {score_str}\n"
+            f"[{FG_MUTED}]{'Status':<11}[/] [{MINT_SUCCESS}]{job.status}[/]\n"
+            f"[{FG_MUTED}]{'Track':<11}[/] [{ORCHID_ACCENT}]{job.lane or '-'}[/]\n"
+            f"[{FG_MUTED}]{'Seniority':<11}[/] [{FG_PRIMARY}]{job.seniority or '-'}[/]\n"
+            f"[{FG_MUTED}]{'Source':<11}[/] [{CYAN_ACCENT}]{job.source or '-'}[/]\n"
+            f"[{FG_MUTED}]{'Deadline':<11}[/] [{FG_PRIMARY}]{deadline_str}[/]\n"
+            f"[{FG_MUTED}]{'Signals':<11}[/] [{FG_SECONDARY}]{signals_str}[/]\n\n"
+            f"[bold {PINK_PRIMARY}]Why it matched[/]\n"
+            f"[{FG_SECONDARY}]{why_str}[/]\n\n"
+            f"[bold {FG_PRIMARY}]Listing URL[/]\n"
+            f"[underline {CYAN_ACCENT}]{job.url}[/]\n\n"
+            f"[{FG_DIM}]Press 'o' or click Open URL to open in browser.[/]"
         )
 
     def _open_job_url(self, url: str) -> None:
@@ -1275,11 +1313,12 @@ class PashasJobAgentApp(App[None]):
         table = self.query_one(table_id, DataTable)
         table.clear()
         for idx, b in enumerate(boards):
+            status_cell = Text("On", style=MINT_SUCCESS) if b.enabled else Text("Off", style=FG_DIM)
             table.add_row(
-                b.slug,
-                b.company or "—",
-                b.default_country or "auto",
-                "Yes" if b.enabled else "No",
+                b.slug[:18],
+                (b.company or "-")[:18],
+                (b.default_country or "auto")[:6],
+                status_cell,
                 key=str(idx),
             )
 
@@ -1395,13 +1434,14 @@ class PashasJobAgentApp(App[None]):
         table = self.query_one("#prof-tracks-table", DataTable)
         table.clear()
         for idx, t in enumerate(self._editable_tracks):
+            prio = Text("Yes", style=AMBER_WARNING) if t.require_priority_employer else Text("No", style=FG_MUTED)
             table.add_row(
-                t.id,
-                f"{t.icon} {t.name}",
-                str(t.base_points),
-                ", ".join(t.title_keywords[:3]),
-                ", ".join(t.search_queries[:2]),
-                "Yes" if t.require_priority_employer else "No",
+                t.id[:18],
+                t.name[:22],
+                Text(str(t.base_points), style=f"bold {PINK_PRIMARY}"),
+                ", ".join(t.title_keywords[:3])[:30],
+                ", ".join(t.search_queries[:2])[:26],
+                prio,
                 key=str(idx),
             )
 
@@ -1533,12 +1573,18 @@ class PashasJobAgentApp(App[None]):
         for idx, rec in enumerate(self.snapshot.deliveries):
             sent = sum(1 for c in rec.chunks if c.status == "sent")
             total = len(rec.chunks)
+            st_color = (
+                MINT_SUCCESS
+                if rec.status == "delivered"
+                else (CORAL_ERROR if rec.status == "failed" else AMBER_WARNING)
+            )
+            created_clean = rec.created_at.replace("T", " ")[:19]
             table.add_row(
-                rec.delivery_id[:16],
+                rec.delivery_id[:18],
                 rec.channel,
-                rec.status,
+                Text(rec.status, style=f"bold {st_color}"),
                 f"{sent}/{total}",
-                rec.created_at[:19],
+                created_clean,
                 key=str(idx),
             )
         if self.snapshot.deliveries:
@@ -1560,19 +1606,29 @@ class PashasJobAgentApp(App[None]):
             self._render_delivery_detail(self.snapshot.deliveries[event.cursor_row])
 
     def _render_delivery_detail(self, rec: DeliveryRecord) -> None:
+        st_color = (
+            MINT_SUCCESS
+            if rec.status == "delivered"
+            else (CORAL_ERROR if rec.status == "failed" else AMBER_WARNING)
+        )
+        created_clean = rec.created_at.replace("T", " ")[:19]
         lines = [
-            f"[bold {PINK_PRIMARY}]Delivery {rec.delivery_id}[/]",
-            f"[{FG_MUTED}]Channel:[/] [{CYAN_ACCENT}]{rec.channel}[/]   "
-            f"[{FG_MUTED}]Status:[/] {rec.status}",
-            f"[{FG_MUTED}]Created:[/] {rec.created_at}",
-            f"[{FG_MUTED}]Selected URLs:[/] {len(rec.selected_urls)}",
+            f"[bold {FG_PRIMARY}]Delivery {rec.delivery_id}[/]",
+            "",
+            f"[{FG_MUTED}]{'Channel':<11}[/] [{CYAN_ACCENT}]{rec.channel}[/]",
+            f"[{FG_MUTED}]{'Status':<11}[/] [bold {st_color}]{rec.status}[/]",
+            f"[{FG_MUTED}]{'Created':<11}[/] [{FG_PRIMARY}]{created_clean}[/]",
+            f"[{FG_MUTED}]{'Jobs':<11}[/] [{FG_PRIMARY}]{len(rec.selected_urls)}[/]",
             "",
             f"[bold {PINK_PRIMARY}]Chunks ({len(rec.chunks)})[/]",
         ]
         for chunk in rec.chunks:
             color = MINT_SUCCESS if chunk.status == "sent" else AMBER_WARNING
-            err = f" — [{CORAL_ERROR}]{chunk.last_error}[/]" if chunk.last_error else ""
-            lines.append(f"  #{chunk.index}: [{color}]{chunk.status}[/] ({len(chunk.text)} chars){err}")
+            err = f"  [{CORAL_ERROR}]{chunk.last_error}[/]" if chunk.last_error else ""
+            lines.append(
+                f"  [{FG_DIM}]#{chunk.index}[/]  [{color}]{chunk.status}[/]  "
+                f"[{FG_MUTED}]{len(chunk.text)} chars[/]{err}"
+            )
         if rec.chunks:
             lines.append("")
             lines.append(f"[bold {CYAN_ACCENT}]Message Preview[/]")
@@ -1639,7 +1695,12 @@ class PashasJobAgentApp(App[None]):
                 "warn": AMBER_WARNING,
                 "error": CORAL_ERROR,
             }.get(chk.status, FG_MUTED)
-            table.add_row(chk.name, Text(chk.status.upper(), style=f"bold {color}"), chk.detail)
+            detail_clean = chk.detail if len(chk.detail) <= 27 else chk.detail[:24] + "..."
+            table.add_row(
+                chk.name[:20],
+                Text(chk.status.upper(), style=f"bold {color}"),
+                detail_clean,
+            )
 
     def _run_local_doctor_sync(self) -> None:
         checks = self.backend.run_doctor(check_network=False)
@@ -1800,8 +1861,8 @@ class PashasJobAgentApp(App[None]):
                 self.set_status_pill(f"Delivered ({len(results)})", level="ok")
                 self.notify(f"Delivered {len(results)} digest(s) successfully.")
             else:
-                self.set_status_pill("Delivery partial/failed", level="warn")
-                self.notify("Some delivery chunks failed — see Deliveries view.", severity="warning")
+                self.set_status_pill("Delivery partial", level="warn")
+                self.notify("Some delivery chunks failed. Check the Deliveries view.", severity="warning")
         elif worker.state == WorkerState.ERROR:
             self.set_status_pill("Delivery failed", level="error")
             self.notify(f"Delivery error: {worker.error}", severity="error")

@@ -1,4 +1,4 @@
-"""OpenCode-inspired dark + hot-pink Textual theme, CSS, and block-art logo."""
+"""Refined obsidian-and-pink Textual theme, layout CSS, and responsive block-art logo."""
 
 from __future__ import annotations
 
@@ -14,18 +14,25 @@ from job_crawler.cli.theme import (
     PINK_PRIMARY,
 )
 
-# Dark canvas & elevated surfaces tuned for high-contrast hot-pink aesthetics
-BG_CANVAS = "#0A0A0F"
-BG_SURFACE = "#14141D"
-BG_PANEL = "#1B1B28"
-BG_HOVER = "#232334"
-BORDER_SUBTLE = "#2A2A3D"
-FG_PRIMARY = "#F4F4F8"
-FG_MUTED = "#7C7F93"
-FG_LOGO_LEFT = "#8D8FA3"
-FG_LOGO_LEFT_SHADE = "#4E5063"
+# Architectural obsidian canvas & surface elevation ladder (WCAG AA contrast)
+BG_CANVAS = "#0B0C11"
+BG_CHROME = "#0F1119"
+BG_SURFACE = "#131520"
+BG_PANEL = "#1A1D2B"
+BG_HOVER = "#222638"
+BG_PINK_TINT = "#241427"
+BORDER_SUBTLE = "#25293C"
+BORDER_STRONG = "#393F5B"
+
+FG_PRIMARY = "#F3F4F8"
+FG_SECONDARY = "#C5C9DC"
+FG_MUTED = "#8E93AC"
+FG_DIM = "#575C75"
+
+FG_LOGO_LEFT = "#9EA3BA"
+FG_LOGO_LEFT_SHADE = "#51566D"
 FG_LOGO_RIGHT = PINK_PRIMARY
-FG_LOGO_RIGHT_SHADE = "#A8288F"
+FG_LOGO_RIGHT_SHADE = "#A5278B"
 
 PASHAS_THEME = Theme(
     name="pashas-pink",
@@ -44,7 +51,7 @@ PASHAS_THEME = Theme(
 )
 
 # Crisp 5-row block pixel font (5 columns wide per glyph) for "PashasJobAgent"
-# Uses 'X' for bright pixels and 'S' for subtle mid-tone shading (OpenCode two-tone look).
+# Uses 'X' for bright pixels and 'S' for subtle mid-tone shading.
 _GLYPHS: dict[str, tuple[str, str, str, str, str]] = {
     "P": (
         "XXXX ",
@@ -202,70 +209,42 @@ def render_brand_logo(width: int = 100) -> Text:
         return out
 
     return Text.assemble(
-        ("◆ ", f"bold {PINK_PRIMARY}"),
         ("Pashas", f"bold {FG_LOGO_LEFT}"),
         ("JobAgent", f"bold {PINK_PRIMARY}"),
     )
 
 
 APP_CSS = f"""
+/* Global hairline scrollbars & obsidian canvas */
+* {{
+    scrollbar-color: {BORDER_STRONG};
+    scrollbar-color-hover: {FG_MUTED};
+    scrollbar-color-active: {PINK_PRIMARY};
+    scrollbar-background: {BG_CANVAS};
+    scrollbar-background-hover: {BG_CANVAS};
+    scrollbar-background-active: {BG_CANVAS};
+    scrollbar-size-vertical: 1;
+    scrollbar-size-horizontal: 1;
+}}
+
+/* Prevent horizontal scrollbars inside single-line Input fields */
+Input {{
+    scrollbar-size-horizontal: 0;
+    scrollbar-size-vertical: 0;
+    padding: 0 1;
+}}
+
 Screen {{
     background: {BG_CANVAS};
     color: {FG_PRIMARY};
-    layers: base overlay;
 }}
 
-/* Top-right OpenCode-style status badge */
-#status-pill {{
-    layer: overlay;
-    dock: top;
-    height: 3;
-    width: 100%;
-    align: right top;
-    padding: 0 2 0 0;
-    background: transparent;
-}}
-
-#status-pill-box {{
-    width: auto;
-    min-width: 24;
-    max-width: 56;
-    height: 3;
-    background: {BG_SURFACE};
-    border-left: tall {CYAN_ACCENT};
-    border-right: tall {CYAN_ACCENT};
-    border-bottom: solid {BORDER_SUBTLE};
-    padding: 0 2;
-    content-align: center middle;
-    color: {FG_PRIMARY};
-}}
-
-#status-pill-box.running {{
-    border-left: tall {PINK_PRIMARY};
-    border-right: tall {PINK_PRIMARY};
-    color: {PINK_PRIMARY};
-}}
-
-#status-pill-box.ok {{
-    border-left: tall {MINT_SUCCESS};
-    border-right: tall {MINT_SUCCESS};
-}}
-
-#status-pill-box.warn {{
-    border-left: tall {AMBER_WARNING};
-    border-right: tall {AMBER_WARNING};
-}}
-
-#status-pill-box.error {{
-    border-left: tall {CORAL_ERROR};
-    border-right: tall {CORAL_ERROR};
-}}
-
-/* Navigation bar (compact, sleek, dark with hot-pink active tab) */
+/* ---------------- UNIFIED TOP NAVIGATION BAR ---------------- */
 #top-nav {{
     dock: top;
     height: 3;
-    background: {BG_CANVAS};
+    width: 100%;
+    background: {BG_CHROME};
     border-bottom: solid {BORDER_SUBTLE};
     padding: 0 2;
     align: left middle;
@@ -273,39 +252,93 @@ Screen {{
 
 #nav-brand {{
     width: auto;
-    margin-right: 3;
+    height: 1;
+    margin-right: 1;
     content-align: left middle;
-    color: {PINK_PRIMARY};
-    text-style: bold;
 }}
 
-.nav-btn {{
-    min-width: 10;
+#nav-tabs {{
+    width: 1fr;
     height: 1;
-    margin: 0 1 0 0;
+    align: left middle;
+}}
+
+Button.nav-btn {{
+    min-width: 0;
+    width: auto;
+    height: 1;
+    margin: 0;
     padding: 0 1;
     background: transparent;
     color: {FG_MUTED};
     border: none;
+    text-style: none;
 }}
 
-.nav-btn:hover {{
+Button.nav-btn:hover {{
     color: {FG_PRIMARY};
     background: {BG_HOVER};
+    border: none;
 }}
 
-.nav-btn.-active {{
+Button.nav-btn:focus {{
+    text-style: bold;
+    border: none;
+}}
+
+Button.nav-btn.-active {{
     color: {BG_CANVAS};
     background: {PINK_PRIMARY};
     text-style: bold;
+    border: none;
 }}
 
+Button.nav-btn.-active:hover {{
+    color: {BG_CANVAS};
+    background: #FF74E2;
+    border: none;
+}}
+
+#status-pill-box {{
+    width: auto;
+    max-width: 34;
+    height: 1;
+    padding: 0 1;
+    margin-left: 1;
+    background: {BG_PANEL};
+    color: {FG_SECONDARY};
+    content-align: right middle;
+}}
+
+#status-pill-box.running {{
+    background: {BG_PINK_TINT};
+    color: {PINK_PRIMARY};
+    text-style: bold;
+}}
+
+#status-pill-box.ok {{
+    background: #10241A;
+    color: {MINT_SUCCESS};
+}}
+
+#status-pill-box.warn {{
+    background: #261E0F;
+    color: {AMBER_WARNING};
+}}
+
+#status-pill-box.error {{
+    background: #28131A;
+    color: {CORAL_ERROR};
+}}
+
+/* Main content stage */
 #main-switcher {{
     width: 100%;
     height: 1fr;
+    background: {BG_CANVAS};
 }}
 
-/* ---------------- HOME VIEW (OpenCode Hero Layout) ---------------- */
+/* ---------------- HOME HUB VIEW ---------------- */
 #view-home {{
     width: 100%;
     height: 100%;
@@ -316,32 +349,62 @@ Screen {{
 
 #home-hero {{
     width: 100%;
-    max-width: 96;
+    max-width: 92;
     height: auto;
     align: center middle;
 }}
 
 #home-logo {{
     width: 100%;
+    height: auto;
     content-align: center middle;
+    margin-bottom: 1;
+}}
+
+#home-subtitle {{
+    width: 100%;
+    height: 1;
+    content-align: center middle;
+    color: {FG_MUTED};
     margin-bottom: 2;
 }}
 
 #home-command-card {{
     width: 100%;
-    max-width: 84;
+    max-width: 90;
     height: auto;
     background: {BG_SURFACE};
-    border-left: tall {PINK_PRIMARY};
+    border: solid {BORDER_STRONG};
+    border-left: heavy {PINK_PRIMARY};
     padding: 1 2;
 }}
 
-#home-search-input {{
+#home-command-card:focus-within {{
+    border: solid {PINK_PRIMARY};
+    border-left: heavy {PINK_PRIMARY};
+}}
+
+#home-search-row {{
     width: 100%;
+    height: 1;
+    align: left middle;
+    margin-bottom: 1;
+}}
+
+#home-search-prompt {{
+    width: 3;
+    height: 1;
+    color: {PINK_PRIMARY};
+    text-style: bold;
+    content-align: left middle;
+}}
+
+#home-search-input {{
+    width: 1fr;
+    height: 1;
     background: transparent;
     border: none;
     padding: 0;
-    margin-bottom: 1;
     color: {FG_PRIMARY};
 }}
 
@@ -350,26 +413,23 @@ Screen {{
     background: transparent;
 }}
 
+#home-meta-divider {{
+    width: 100%;
+    height: 1;
+    color: {BORDER_SUBTLE};
+}}
+
 #home-meta-bar {{
     width: 100%;
     height: 1;
     color: {FG_MUTED};
 }}
 
-#home-hints {{
-    width: 100%;
-    max-width: 84;
-    height: 1;
-    margin-top: 1;
-    content-align: right middle;
-    color: {FG_MUTED};
-}}
-
 #home-results-panel {{
     width: 100%;
-    max-width: 84;
+    max-width: 90;
     height: auto;
-    max-height: 14;
+    max-height: 12;
     margin-top: 1;
     background: {BG_SURFACE};
     border: solid {BORDER_SUBTLE};
@@ -379,31 +439,31 @@ Screen {{
 #home-results-list {{
     width: 100%;
     height: auto;
-    max-height: 12;
+    max-height: 10;
     background: transparent;
     border: none;
 }}
 
 #home-results-list > ListItem {{
+    height: 1;
     padding: 0 1;
     background: transparent;
 }}
 
 #home-results-list > ListItem.--highlight {{
     background: {BG_HOVER};
-    border-left: tall {PINK_PRIMARY};
 }}
 
 #home-quick-stats {{
     width: 100%;
-    max-width: 84;
+    max-width: 88;
     margin-top: 1;
-    height: auto;
+    height: 1;
     color: {FG_MUTED};
     content-align: center middle;
 }}
 
-/* ---------------- SHARED WORKSPACE VIEWS ---------------- */
+/* ---------------- SHARED WORKSPACE ARCHITECTURE ---------------- */
 .view-container {{
     width: 100%;
     height: 100%;
@@ -419,7 +479,8 @@ Screen {{
 
 .view-title {{
     width: 1fr;
-    color: {PINK_PRIMARY};
+    height: 3;
+    color: {FG_PRIMARY};
     text-style: bold;
     content-align: left middle;
 }}
@@ -431,10 +492,50 @@ Screen {{
 }}
 
 .toolbar Button {{
+    min-width: 6;
+    padding: 0 1;
     margin-left: 1;
 }}
 
+/* Surface cards & 2-column grids (explicit height: auto to prevent collapse in VerticalScroll) */
+.grid-row {{
+    width: 100%;
+    height: auto;
+    margin-bottom: 1;
+}}
+
+.grid-col {{
+    width: 1fr;
+    height: auto;
+}}
+
+.grid-col-left {{
+    width: 1fr;
+    height: auto;
+    padding-right: 1;
+}}
+
+.grid-col-right {{
+    width: 1fr;
+    height: auto;
+    padding-left: 1;
+}}
+
+.grid-col-wide {{
+    width: 3fr;
+    height: auto;
+    padding-right: 1;
+}}
+
+.grid-col-narrow {{
+    width: 2fr;
+    height: auto;
+    padding-left: 1;
+}}
+
 .card {{
+    width: 100%;
+    height: auto;
     background: {BG_SURFACE};
     border: solid {BORDER_SUBTLE};
     padding: 1 2;
@@ -442,61 +543,205 @@ Screen {{
 }}
 
 .accent-card {{
+    width: 100%;
+    height: auto;
     background: {BG_SURFACE};
-    border-left: tall {PINK_PRIMARY};
+    border: solid {BORDER_SUBTLE};
+    border-left: heavy {PINK_PRIMARY};
     padding: 1 2;
     margin-bottom: 1;
 }}
 
+.card-header {{
+    width: 100%;
+    height: 3;
+    align: left middle;
+    margin-bottom: 1;
+}}
+
 .section-heading {{
-    color: {PINK_PRIMARY};
+    width: 1fr;
+    height: auto;
+    color: {FG_PRIMARY};
     text-style: bold;
     margin-bottom: 1;
 }}
 
+.card-header > .section-heading {{
+    height: 3;
+    margin-bottom: 0;
+    content-align: left middle;
+}}
+
+.section-caption {{
+    width: 100%;
+    height: auto;
+    color: {FG_MUTED};
+    margin-bottom: 1;
+}}
+
+/* ---------------- FORM CONTROLS & PIXEL-ALIGNED ROWS ---------------- */
 .field-row {{
+    width: 100%;
     height: 3;
     align: left middle;
     margin-bottom: 1;
 }}
 
+.field-row-tight {{
+    width: 100%;
+    height: 3;
+    align: left middle;
+    margin-bottom: 0;
+}}
+
 .field-label {{
-    width: 24;
+    width: 20;
+    height: 3;
     color: {FG_MUTED};
     content-align: left middle;
+    padding-right: 1;
+}}
+
+.field-label-wide {{
+    width: 22;
+    height: 3;
+    color: {FG_MUTED};
+    content-align: left middle;
+    padding-right: 1;
+}}
+
+.field-label-sm {{
+    width: 15;
+    height: 3;
+    color: {FG_MUTED};
+    content-align: left middle;
+    padding-right: 1;
+}}
+
+.field-sub-label {{
+    width: auto;
+    height: 3;
+    color: {FG_MUTED};
+    content-align: left middle;
+    padding: 0 1 0 1;
 }}
 
 .field-input {{
     width: 1fr;
+    height: 3;
+    padding: 0 1;
     background: {BG_PANEL};
     border: solid {BORDER_SUBTLE};
+    color: {FG_PRIMARY};
 }}
 
 .field-input:focus {{
     border: solid {PINK_PRIMARY};
+    background: {BG_HOVER};
+}}
+
+.field-input-sm {{
+    width: 12;
+    height: 3;
+    padding: 0 1;
+    background: {BG_PANEL};
+    border: solid {BORDER_SUBTLE};
+    color: {FG_PRIMARY};
+}}
+
+.field-input-sm:focus {{
+    border: solid {PINK_PRIMARY};
+    background: {BG_HOVER};
+}}
+
+.field-input-xs {{
+    width: 10;
+    height: 3;
+    padding: 0 1;
+    background: {BG_PANEL};
+    border: solid {BORDER_SUBTLE};
+    color: {FG_PRIMARY};
+}}
+
+.field-input-xs:focus {{
+    border: solid {PINK_PRIMARY};
+    background: {BG_HOVER};
+}}
+
+Select {{
+    width: 1fr;
+    height: 3;
+}}
+
+Select > SelectCurrent {{
+    background: {BG_PANEL};
+    border: solid {BORDER_SUBTLE};
+    color: {FG_PRIMARY};
+}}
+
+Select:focus > SelectCurrent {{
+    border: solid {PINK_PRIMARY};
 }}
 
 .switch-row {{
+    width: 100%;
     height: 3;
     align: left middle;
+    margin-bottom: 0;
 }}
 
 .switch-label {{
-    width: 26;
-    color: {FG_PRIMARY};
+    width: auto;
+    height: 3;
+    color: {FG_SECONDARY};
     content-align: left middle;
+    padding: 0 1 0 1;
 }}
 
-/* Buttons */
+.switch-label-fixed {{
+    width: 20;
+    height: 3;
+    color: {FG_MUTED};
+    content-align: left middle;
+    padding-right: 1;
+}}
+
+.switch-spacer {{
+    width: 3;
+    height: 3;
+}}
+
+Switch {{
+    height: 3;
+    background: {BG_PANEL};
+    border: solid {BORDER_SUBTLE};
+}}
+
+Switch.-on {{
+    border: solid {MINT_SUCCESS};
+}}
+
+/* ---------------- BUTTONS & SEGMENTED CONTROLS ---------------- */
 Button {{
+    min-width: 8;
+    width: auto;
+    height: 3;
+    padding: 0 2;
     background: {BG_PANEL};
     color: {FG_PRIMARY};
-    border: solid {BORDER_SUBTLE};
+    border: solid {BORDER_STRONG};
+    text-style: none;
 }}
 
 Button:hover {{
     background: {BG_HOVER};
     border: solid {PINK_PRIMARY};
+}}
+
+Button:focus {{
+    border: solid {PINK_PRIMARY};
+    text-style: bold;
 }}
 
 Button.-primary {{
@@ -507,6 +752,12 @@ Button.-primary {{
 }}
 
 Button.-primary:hover {{
+    background: #FF74E2;
+    border: solid #FF74E2;
+    color: {BG_CANVAS};
+}}
+
+Button.-primary:focus {{
     background: #FF74E2;
     color: {BG_CANVAS};
 }}
@@ -525,16 +776,65 @@ Button.-error {{
     text-style: bold;
 }}
 
-/* DataTables */
+.inline-btn {{
+    margin-left: 1;
+}}
+
+.seg-group {{
+    width: auto;
+    height: 3;
+    background: {BG_SURFACE};
+    border: solid {BORDER_STRONG};
+    padding: 0;
+    align: left middle;
+    margin-right: 1;
+}}
+
+.seg-btn {{
+    min-width: 8;
+    width: auto;
+    height: 1;
+    margin: 0;
+    padding: 0 2;
+    border: none;
+    background: transparent;
+    color: {FG_MUTED};
+}}
+
+.seg-btn:hover {{
+    background: {BG_HOVER};
+    color: {FG_PRIMARY};
+    border: none;
+}}
+
+.seg-btn.-primary {{
+    background: {PINK_PRIMARY};
+    color: {BG_CANVAS};
+    border: none;
+    text-style: bold;
+}}
+
+.seg-btn.-primary:hover {{
+    background: #FF74E2;
+    color: {BG_CANVAS};
+    border: none;
+}}
+
+/* ---------------- DATA TABLES ---------------- */
 DataTable {{
     background: {BG_SURFACE};
     border: solid {BORDER_SUBTLE};
     height: 1fr;
+    width: 100%;
+}}
+
+DataTable:focus {{
+    border: solid {BORDER_STRONG};
 }}
 
 DataTable > .datatable--header {{
     background: {BG_PANEL};
-    color: {PINK_PRIMARY};
+    color: {FG_SECONDARY};
     text-style: bold;
 }}
 
@@ -544,7 +844,25 @@ DataTable > .datatable--cursor {{
     text-style: bold;
 }}
 
-/* Split layouts */
+DataTable > .datatable--hover {{
+    background: #1A1E2E;
+}}
+
+.embedded-table {{
+    height: 9;
+    min-height: 6;
+    border: solid {BORDER_SUBTLE};
+    background: {BG_PANEL};
+}}
+
+#prof-tracks-table {{
+    height: 9;
+    min-height: 6;
+    border: solid {BORDER_SUBTLE};
+    background: {BG_PANEL};
+}}
+
+/* ---------------- SPLIT WORKSPACE LAYOUTS ---------------- */
 .split-horizontal {{
     width: 100%;
     height: 1fr;
@@ -562,71 +880,124 @@ DataTable > .datatable--cursor {{
     padding-left: 1;
 }}
 
+.split-even-left {{
+    width: 1fr;
+    height: 100%;
+    padding-right: 1;
+}}
+
+.split-even-right {{
+    width: 1fr;
+    height: 100%;
+    padding-left: 1;
+}}
+
 .detail-scroll {{
     background: {BG_SURFACE};
     border: solid {BORDER_SUBTLE};
-    border-left: tall {ORCHID_ACCENT};
+    border-left: heavy {ORCHID_ACCENT};
+    padding: 1 2;
+    height: 1fr;
+}}
+
+.env-scroll {{
+    background: {BG_SURFACE};
+    border: solid {BORDER_SUBTLE};
     padding: 1 2;
     height: 1fr;
 }}
 
 .log-box {{
-    height: 9;
-    background: {BG_SURFACE};
+    height: 7;
+    background: {BG_CHROME};
     border: solid {BORDER_SUBTLE};
     margin-top: 1;
-    padding: 0 1;
+    padding: 0 2;
 }}
 
-.inline-filter {{
-    width: 100%;
-    margin-bottom: 1;
-    background: {BG_SURFACE};
+.code-scroll {{
+    background: {BG_CHROME};
     border: solid {BORDER_SUBTLE};
+    border-left: heavy {PINK_PRIMARY};
+    padding: 1 2;
+    height: 1fr;
 }}
 
-.inline-filter:focus {{
-    border: solid {PINK_PRIMARY};
-}}
-
-/* Footer */
+/* ---------------- FOOTER KEYBINDING BAR ---------------- */
 #bottom-bar {{
     dock: bottom;
     height: 1;
-    background: {BG_SURFACE};
+    width: 100%;
+    background: {BG_CHROME};
+    border-top: none;
     color: {FG_MUTED};
     padding: 0 2;
     content-align: left middle;
 }}
 
-/* Modals */
+/* ---------------- MODALS ---------------- */
 ModalScreen {{
     align: center middle;
-    background: rgba(5, 5, 10, 0.78);
+    background: rgba(6, 7, 12, 0.82);
 }}
 
 .modal-dialog {{
-    width: 84;
+    width: 90;
     max-width: 94%;
-    max-height: 90%;
+    height: auto;
+    max-height: 92%;
     background: {BG_SURFACE};
-    border: solid {PINK_PRIMARY};
-    border-left: tall {PINK_PRIMARY};
+    border: solid {BORDER_STRONG};
+    border-left: heavy {PINK_PRIMARY};
     padding: 1 2;
 }}
 
-#model-picker-table {{
-    height: 12;
-    margin-bottom: 1;
+.modal-dialog-compact {{
+    width: 78;
+    max-width: 94%;
+    height: auto;
+    max-height: 88%;
+    background: {BG_SURFACE};
+    border: solid {BORDER_STRONG};
+    border-left: heavy {PINK_PRIMARY};
+    padding: 1 2;
 }}
 
 .modal-title {{
-    color: {PINK_PRIMARY};
+    width: 100%;
+    height: 1;
+    color: {FG_PRIMARY};
     text-style: bold;
     margin-bottom: 1;
 }}
 
+.modal-subtitle {{
+    width: 100%;
+    height: auto;
+    color: {FG_MUTED};
+    margin-bottom: 1;
+}}
+
+.modal-status {{
+    width: 100%;
+    height: auto;
+    margin-top: 0;
+    margin-bottom: 0;
+}}
+
+#model-picker-table {{
+    height: 8;
+    margin-bottom: 1;
+}}
+
+#cv-disclosure-box {{
+    width: 100%;
+    height: auto;
+    margin-bottom: 1;
+}}
+
 .modal-actions {{
+    width: 100%;
     height: 3;
     align: right middle;
     margin-top: 1;

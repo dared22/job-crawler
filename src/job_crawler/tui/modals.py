@@ -15,7 +15,17 @@ from job_crawler.models.delivery import DeliveryChannelType
 from job_crawler.models.profile import TrackConfig, normalize_country_code
 from job_crawler.models.source import BoardTarget
 from job_crawler.tui.backend import MODEL_PRESETS, ModelPreset, TUIBackend
-from job_crawler.tui.theme import CYAN_ACCENT, MINT_SUCCESS, PINK_PRIMARY
+from job_crawler.tui.theme import (
+    AMBER_WARNING,
+    CORAL_ERROR,
+    CYAN_ACCENT,
+    FG_DIM,
+    FG_MUTED,
+    FG_PRIMARY,
+    FG_SECONDARY,
+    MINT_SUCCESS,
+    PINK_PRIMARY,
+)
 
 _SLUG_CLEAN_RE = re.compile(r"[^a-z0-9_]+")
 
@@ -42,9 +52,9 @@ class BoardModal(ModalScreen[BoardTarget | None]):
         self.provider = provider
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="modal-dialog"):
+        with Vertical(classes="modal-dialog-compact"):
             yield Static(
-                f"◆ Add {self.provider.title()} Board",
+                f"Add {self.provider.title()} Board",
                 classes="modal-title",
             )
             with Horizontal(classes="field-row"):
@@ -68,7 +78,7 @@ class BoardModal(ModalScreen[BoardTarget | None]):
                     id="board-country",
                     classes="field-input",
                 )
-            yield Static("", id="board-error")
+            yield Static("", id="board-error", classes="modal-status")
             with Horizontal(classes="modal-actions"):
                 yield Button("Cancel", id="board-cancel")
                 yield Button("Add Board", id="board-save", variant="primary")
@@ -118,11 +128,11 @@ class TrackModal(ModalScreen[TrackConfig | None]):
 
     def compose(self) -> ComposeResult:
         t = self.existing
-        title = f"◆ Edit Track: {t.name}" if t else "◆ New Role Track"
+        title = f"Edit Track: {t.name}" if t else "New Role Track"
         with VerticalScroll(classes="modal-dialog"):
             yield Static(title, classes="modal-title")
             with Horizontal(classes="field-row"):
-                yield Static("Track Name *", classes="field-label")
+                yield Static("Track name *", classes="field-label")
                 yield Input(
                     value=t.name if t else "",
                     placeholder="e.g. AI Research",
@@ -138,18 +148,19 @@ class TrackModal(ModalScreen[TrackConfig | None]):
                     classes="field-input",
                 )
             with Horizontal(classes="field-row"):
-                yield Static("Icon & Base Points", classes="field-label")
+                yield Static("Icon", classes="field-label")
                 yield Input(
                     value=t.icon if t else "🎯",
                     placeholder="🎯",
                     id="track-icon",
-                    classes="field-input",
+                    classes="field-input-xs",
                 )
+                yield Static("Base points", classes="field-sub-label")
                 yield Input(
                     value=str(t.base_points if t else 25),
                     placeholder="25",
                     id="track-points",
-                    classes="field-input",
+                    classes="field-input-sm",
                 )
             with Horizontal(classes="field-row"):
                 yield Static("Description", classes="field-label")
@@ -160,7 +171,7 @@ class TrackModal(ModalScreen[TrackConfig | None]):
                     classes="field-input",
                 )
             with Horizontal(classes="field-row"):
-                yield Static("Title Keywords", classes="field-label")
+                yield Static("Title keywords", classes="field-label")
                 yield Input(
                     value=", ".join(t.title_keywords) if t else "",
                     placeholder="comma-separated e.g. ml engineer, research engineer",
@@ -168,7 +179,7 @@ class TrackModal(ModalScreen[TrackConfig | None]):
                     classes="field-input",
                 )
             with Horizontal(classes="field-row"):
-                yield Static("Body Keywords", classes="field-label")
+                yield Static("Body keywords", classes="field-label")
                 yield Input(
                     value=", ".join(t.body_keywords) if t else "",
                     placeholder="comma-separated e.g. pytorch, forecasting, llm",
@@ -176,7 +187,7 @@ class TrackModal(ModalScreen[TrackConfig | None]):
                     classes="field-input",
                 )
             with Horizontal(classes="field-row"):
-                yield Static("Search Queries", classes="field-label")
+                yield Static("Search queries", classes="field-label")
                 yield Input(
                     value=", ".join(t.search_queries) if t else "",
                     placeholder="comma-separated e.g. machine learning intern",
@@ -184,12 +195,12 @@ class TrackModal(ModalScreen[TrackConfig | None]):
                     classes="field-input",
                 )
             with Horizontal(classes="switch-row"):
-                yield Static("Priority Employer Only", classes="switch-label")
+                yield Static("Priority employer", classes="switch-label-fixed")
                 yield Switch(
                     value=t.require_priority_employer if t else False,
                     id="track-priority-only",
                 )
-            yield Static("", id="track-error")
+            yield Static("", id="track-error", classes="modal-status")
             with Horizontal(classes="modal-actions"):
                 yield Button("Cancel", id="track-cancel")
                 yield Button("Save Track", id="track-save", variant="primary")
@@ -252,20 +263,21 @@ class CVOnboardingModal(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         with VerticalScroll(classes="modal-dialog"):
-            yield Static("◆ CV Onboarding Wizard", classes="modal-title")
+            yield Static("CV Onboarding Wizard", classes="modal-title")
             yield Static(
-                "[#7C7F93]Extract your CV (.pdf, .md, or .txt), review the privacy disclosure, "
-                "and generate tailored tracks + sources.yaml (including FINN.no for NO).[/]"
+                f"[{FG_MUTED}]Extract your CV (.pdf, .md, or .txt), review the privacy disclosure, "
+                "and generate tailored tracks and sources.yaml (including FINN.no for NO).[/]",
+                classes="modal-subtitle",
             )
             with Horizontal(classes="field-row"):
-                yield Static("CV File Path *", classes="field-label")
+                yield Static("CV file path *", classes="field-label")
                 yield Input(
                     placeholder="/path/to/your_cv.pdf",
                     id="cv-path",
                     classes="field-input",
                 )
             with Horizontal(classes="field-row"):
-                yield Static("Target Countries", classes="field-label")
+                yield Static("Target countries", classes="field-label")
                 yield Input(
                     value="NO, NL, CH, IE",
                     placeholder="ISO-2 comma-separated e.g. NO, NL, CH, IE",
@@ -273,7 +285,7 @@ class CVOnboardingModal(ModalScreen[bool]):
                     classes="field-input",
                 )
             with Horizontal(classes="field-row"):
-                yield Static("Seniority Targets", classes="field-label")
+                yield Static("Seniority targets", classes="field-label")
                 yield Input(
                     value="internship, graduate, junior",
                     placeholder="internship, graduate, junior",
@@ -281,7 +293,7 @@ class CVOnboardingModal(ModalScreen[bool]):
                     classes="field-input",
                 )
             with Horizontal(classes="field-row"):
-                yield Static("Delivery Channel", classes="field-label")
+                yield Static("Delivery channel", classes="field-label")
                 yield Select(
                     [("Telegram", "telegram"), ("Terminal", "terminal")],
                     value="telegram",
@@ -289,10 +301,10 @@ class CVOnboardingModal(ModalScreen[bool]):
                     id="cv-delivery",
                 )
             yield Static("", id="cv-disclosure-box")
-            yield Static("", id="cv-status")
+            yield Static("", id="cv-status", classes="modal-status")
             with Horizontal(classes="modal-actions"):
                 yield Button("Cancel", id="cv-cancel")
-                yield Button("Preview Privacy Disclosure", id="cv-preview")
+                yield Button("Preview Disclosure", id="cv-preview")
                 yield Button(
                     "Analyze CV & Save",
                     id="cv-run",
@@ -432,28 +444,29 @@ class ModelPickerModal(ModalScreen[str | None]):
             "Configured (leave blank to keep)" if sec.has_openrouter else "sk-or-v1-..."
         )
         with VerticalScroll(classes="modal-dialog"):
-            yield Static("◆ Switch LLM Model & Provider", classes="modal-title")
+            yield Static("Switch LLM Model & Provider", classes="modal-title")
             yield Static(
-                f"[#7C7F93]Active:[/] [bold {CYAN_ACCENT}]{sec.openai_model}[/] "
-                f"[#7C7F93]via[/] [bold {PINK_PRIMARY}]{provider}[/]  ·  "
-                f"[#7C7F93]OpenRouter key:[/] "
+                f"[{FG_MUTED}]Active:[/] [bold {CYAN_ACCENT}]{sec.openai_model}[/] "
+                f"[{FG_DIM}]via[/] [bold {PINK_PRIMARY}]{provider}[/]  [{FG_DIM}]·[/]  "
+                f"[{FG_MUTED}]OpenRouter key:[/] "
                 + (
                     f"[{MINT_SUCCESS}]configured[/]"
                     if sec.has_openrouter
-                    else "[#FBBF24]not set[/]"
+                    else f"[{AMBER_WARNING}]not set[/]"
                 ),
                 id="model-current-info",
+                classes="modal-subtitle",
             )
-            with Horizontal(classes="field-row"):
-                yield Static("Filter Presets", classes="field-label")
+            with Horizontal(classes="field-row-tight"):
+                yield Static("Filter presets", classes="field-label")
                 yield Input(
-                    placeholder="Type china, qwen4, deepseek, v4.1, kimi, glm, minimax, openai...",
+                    placeholder="Type china, qwen4, deepseek, kimi, glm, minimax, openai...",
                     id="model-filter",
                     classes="field-input",
                 )
-                yield Button("↻ Live OpenRouter", id="model-fetch-live")
+                yield Button("Live OpenRouter", id="model-fetch-live", classes="inline-btn")
             yield DataTable(id="model-picker-table", cursor_type="row")
-            with Horizontal(classes="field-row"):
+            with Horizontal(classes="field-row-tight"):
                 yield Static("Model ID *", classes="field-label")
                 yield Input(
                     value=sec.openai_model,
@@ -461,7 +474,7 @@ class ModelPickerModal(ModalScreen[str | None]):
                     id="model-custom-id",
                     classes="field-input",
                 )
-            with Horizontal(classes="field-row"):
+            with Horizontal(classes="field-row-tight"):
                 yield Static("Provider", classes="field-label")
                 yield Select(
                     [
@@ -473,18 +486,18 @@ class ModelPickerModal(ModalScreen[str | None]):
                     allow_blank=False,
                     id="model-provider",
                 )
-            with Horizontal(classes="field-row"):
-                yield Static("OPENROUTER_API_KEY", classes="field-label")
+            with Horizontal(classes="field-row-tight"):
+                yield Static("OpenRouter key", classes="field-label")
                 yield Input(
                     placeholder=or_placeholder,
                     password=True,
                     id="model-openrouter-key",
                     classes="field-input",
                 )
-            yield Static("", id="model-error")
+            yield Static("", id="model-error", classes="modal-status")
             with Horizontal(classes="modal-actions"):
                 yield Button("Cancel", id="model-cancel")
-                yield Button("Apply & Save to .env", id="model-save", variant="primary")
+                yield Button("Apply & Save", id="model-save", variant="primary")
 
     def on_mount(self) -> None:
         table = self.query_one("#model-picker-table", DataTable)
@@ -509,11 +522,11 @@ class ModelPickerModal(ModalScreen[str | None]):
         table.clear()
         for idx, preset in enumerate(filtered):
             table.add_row(
-                preset.model_id,
-                preset.name,
-                preset.provider,
-                preset.origin,
-                preset.notes,
+                preset.model_id[:25],
+                preset.name[:16],
+                preset.provider[:10],
+                preset.origin[:5],
+                preset.notes[:16],
                 key=str(idx),
             )
 
@@ -618,25 +631,25 @@ class HelpModal(ModalScreen[None]):
     BINDINGS = [("escape", "close", "Close"), ("q", "close", "Close"), ("?", "close", "Close")]
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll(classes="modal-dialog"):
-            yield Static("◆ PashasJobAgent Shortcuts & Navigation", classes="modal-title")
+        with VerticalScroll(classes="modal-dialog-compact"):
+            yield Static("Keyboard Shortcuts & Navigation", classes="modal-title")
             yield Static(
                 f"[bold {PINK_PRIMARY}]Global Keys[/]\n"
-                "  [bold #38BDF8]Ctrl+P[/]       Open fuzzy Command Palette (run any action)\n"
-                "  [bold #38BDF8]Tab[/]          Cycle through app views (when not typing)\n"
-                "  [bold #38BDF8]1–7[/]          Jump directly: 1 Home · 2 Discover · 3 Sources · "
-                "4 Profile · 5 Deliveries · 6 Doctor · 7 Schedule\n"
-                "  [bold #38BDF8]/[/]            Focus Home quick command / job search bar\n"
-                "  [bold #38BDF8]m[/]            Switch LLM model (DeepSeek, Qwen, Kimi, GLM, OpenAI) & OpenRouter key\n"
-                "  [bold #38BDF8]r[/]            Quick-start a discovery crawl\n"
-                "  [bold #38BDF8]d[/]            Open Doctor & Settings\n"
-                "  [bold #38BDF8]?[/]            Toggle this help overlay\n"
-                "  [bold #38BDF8]Ctrl+Q[/]       Quit PashasJobAgent\n\n"
+                f"  [bold {CYAN_ACCENT}]{'Ctrl+P':<10}[/] [{FG_SECONDARY}]Open command palette[/]\n"
+                f"  [bold {CYAN_ACCENT}]{'Tab':<10}[/] [{FG_SECONDARY}]Cycle between views (when not typing)[/]\n"
+                f"  [bold {CYAN_ACCENT}]{'1-7':<10}[/] [{FG_SECONDARY}]Jump directly to any view (1 Home through 7 Schedule)[/]\n"
+                f"  [bold {CYAN_ACCENT}]{'/':<10}[/] [{FG_SECONDARY}]Focus Home command and job search bar[/]\n"
+                f"  [bold {CYAN_ACCENT}]{'m':<10}[/] [{FG_SECONDARY}]Switch LLM model and OpenRouter API key[/]\n"
+                f"  [bold {CYAN_ACCENT}]{'r':<10}[/] [{FG_SECONDARY}]Start a discovery crawl[/]\n"
+                f"  [bold {CYAN_ACCENT}]{'d':<10}[/] [{FG_SECONDARY}]Open Doctor & API settings[/]\n"
+                f"  [bold {CYAN_ACCENT}]{'o':<10}[/] [{FG_SECONDARY}]Open selected job URL in browser (Discover view)[/]\n"
+                f"  [bold {CYAN_ACCENT}]{'?':<10}[/] [{FG_SECONDARY}]Toggle this help overlay[/]\n"
+                f"  [bold {CYAN_ACCENT}]{'Ctrl+Q':<10}[/] [{FG_SECONDARY}]Quit PashasJobAgent[/]\n\n"
                 f"[bold {PINK_PRIMARY}]Home Quick Bar Commands[/]\n"
-                "  Type any command ([bold]run[/], [bold]dry[/], [bold]sources[/], "
-                "[bold]finn[/], [bold]profile[/], [bold]cv[/], [bold]deliver[/], "
-                "[bold]retry[/], [bold]doctor[/], [bold]schedule[/]) or any job keyword "
-                "([bold]oslo[/], [bold]pytorch[/], [bold]optiver[/]) and press [bold]Enter[/].",
+                f"  [{FG_SECONDARY}]Type a command ([bold {FG_PRIMARY}]run[/], [bold {FG_PRIMARY}]dry[/], "
+                f"[bold {FG_PRIMARY}]model[/], [bold {FG_PRIMARY}]sources[/], [bold {FG_PRIMARY}]finn[/], "
+                f"[bold {FG_PRIMARY}]profile[/], [bold {FG_PRIMARY}]cv[/], [bold {FG_PRIMARY}]deliveries[/], "
+                f"[bold {FG_PRIMARY}]doctor[/], [bold {FG_PRIMARY}]schedule[/]) or any job keyword and press [bold {FG_PRIMARY}]Enter[/].[/]",
                 id="help-body",
             )
             with Horizontal(classes="modal-actions"):
